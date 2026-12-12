@@ -35,7 +35,9 @@ jobs:
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: |
+            src-tauri -> target
+            engine -> target
 
       - name: Install Linux dependencies
         run: |
@@ -45,6 +47,12 @@ jobs:
       - name: Lint Backend (Rust)
         run: cargo clippy
         working-directory: src-tauri
+
+      - name: Lint and Test Engine (Rust)
+        run: |
+          cargo clippy
+          cargo test
+        working-directory: engine
 
   build-check:
     runs-on: ubuntu-22.04
@@ -73,7 +81,9 @@ jobs:
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: |
+            src-tauri -> target
+            engine -> target
 
       - name: Build Check
         run: npm run tauri build -- --no-bundle
