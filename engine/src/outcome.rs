@@ -1,5 +1,5 @@
 //! Typed results shared by the engine's operations. Their serialized shape is
-//! the one the webview front end has always received.
+//! a stable shape, for front ends that read them as JSON.
 
 use serde::Serialize;
 
