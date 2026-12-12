@@ -2,7 +2,8 @@
 
 use crate::paths::get_binary_path;
 use crate::process::create_command;
-use serde_json::json;
+use serde::Serialize;
+use std::collections::HashMap;
 
 /// ADB device states that can appear in the second column of `adb devices -l`
 /// output. Only "device" means the device is connected and authorized; every
@@ -57,87 +58,80 @@ pub(crate) fn extract_device_model(line: &str) -> Option<String> {
     Some(model.replace('_', " "))
 }
 
-pub async fn get_devices(custom_path: Option<String>) -> serde_json::Value {
+/// The devices adb reports as ready, with the model adb printed for each.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeviceListing {
+    pub serials: Vec<String>,
+    pub models: HashMap<String, String>,
+}
+
+/// A wireless-debugging endpoint advertised over mDNS.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct MdnsService {
+    pub name: String,
+    pub service: String,
+    pub address: String,
+}
+
+pub async fn get_devices(custom_path: Option<String>) -> Result<DeviceListing, String> {
     let adb_path = get_binary_path("adb", custom_path);
 
     let output = create_command(&adb_path)
         .arg("devices")
         .arg("-l")
         .output()
-        .await;
-
-    match output {
-        Ok(o) => {
-            if o.status.success() {
-                let out_str = String::from_utf8_lossy(&o.stdout);
-                let mut devices: Vec<String> = Vec::new();
-                let mut device_models = serde_json::Map::new();
-                for line in out_str.lines().skip(1) {
-                    // Skip "List of devices attached"
-                    let Some((serial, state)) = parse_adb_device_line(line) else {
-                        continue;
-                    };
-                    if state != "device" {
-                        continue;
-                    }
-                    if let Some(model) = extract_device_model(line) {
-                        device_models.insert(serial.clone(), json!(model));
-                    }
-                    devices.push(serial);
-                }
-
-                json!({ "error": false, "devices": devices, "deviceModels": device_models })
-            } else {
-                json!({ "error": true, "message": "ADB returned error" })
-            }
-        }
-        Err(e) => {
-            json!({ "error": true, "message": e.to_string() })
-        }
+        .await
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("ADB returned error".to_string());
     }
+
+    let mut listing = DeviceListing::default();
+    // Skip "List of devices attached"
+    for line in String::from_utf8_lossy(&output.stdout).lines().skip(1) {
+        let Some((serial, state)) = parse_adb_device_line(line) else {
+            continue;
+        };
+        if state != "device" {
+            continue;
+        }
+        if let Some(model) = extract_device_model(line) {
+            listing.models.insert(serial.clone(), model);
+        }
+        listing.serials.push(serial);
+    }
+    Ok(listing)
 }
 
-pub async fn get_mdns_devices(custom_path: Option<String>) -> serde_json::Value {
+pub async fn get_mdns_devices(custom_path: Option<String>) -> Result<Vec<MdnsService>, String> {
     let adb_path = get_binary_path("adb", custom_path);
 
     let output = create_command(&adb_path)
         .arg("mdns")
         .arg("services")
         .output()
-        .await;
+        .await
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("ADB mdns returned error".to_string());
+    }
 
-    match output {
-        Ok(o) => {
-            if o.status.success() {
-                let out_str = String::from_utf8_lossy(&o.stdout);
-                let mut services = Vec::new();
-                let mut seen = std::collections::HashSet::new();
-                for line in out_str.lines().skip(1) {
-                    let parts: Vec<&str> = line.split('\t').collect();
-                    if parts.len() >= 3 {
-                        let name = parts[0].trim();
-                        let service = parts[1].trim();
-                        let address = parts[2].trim();
-                        let key = format!("{}|{}|{}", name, service, address);
-                        if !seen.contains(&key) {
-                            services.push(json!({
-                                "name": name,
-                                "service": service,
-                                "address": address
-                            }));
-                            seen.insert(key);
-                        }
-                    }
-                }
-                json!({ "error": false, "services": services })
-            } else {
-                json!({ "error": true, "message": "ADB mdns returned error" })
-            }
+    let mut services: Vec<MdnsService> = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines().skip(1) {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 3 {
+            continue;
         }
-        Err(e) => {
-            json!({ "error": true, "message": e.to_string() })
+        let service = MdnsService {
+            name: parts[0].trim().to_string(),
+            service: parts[1].trim().to_string(),
+            address: parts[2].trim().to_string(),
+        };
+        if !services.contains(&service) {
+            services.push(service);
         }
     }
+    Ok(services)
 }
 
 #[cfg(test)]

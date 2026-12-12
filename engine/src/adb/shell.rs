@@ -1,14 +1,14 @@
 //! Running commands on a device: shell, the terminal box, file push and APK install.
 
+use crate::outcome::{Outcome, ShellOutput, TerminalOutput};
 use crate::paths::get_binary_path;
 use crate::process::create_command;
-use serde_json::json;
 
 pub async fn adb_shell(
     device: String,
     command: String,
     custom_path: Option<String>,
-) -> serde_json::Value {
+) -> Result<ShellOutput, String> {
     let adb_path = get_binary_path("adb", custom_path);
 
     let output = create_command(&adb_path)
@@ -19,23 +19,22 @@ pub async fn adb_shell(
         .output()
         .await;
 
-    match output {
-        Ok(o) => {
-            json!({ "success": o.status.success(), "output": String::from_utf8_lossy(&o.stdout).to_string() })
-        }
-        Err(e) => json!({ "success": false, "message": e.to_string() }),
-    }
+    let output = output.map_err(|e| e.to_string())?;
+    Ok(ShellOutput {
+        success: output.status.success(),
+        output: String::from_utf8_lossy(&output.stdout).to_string(),
+    })
 }
 
 pub async fn run_terminal_command(
     device: Option<String>,
     cmd: String,
     custom_path: Option<String>,
-) -> serde_json::Value {
+) -> Result<TerminalOutput, String> {
     let mut parts = split_args(&cmd)
         .unwrap_or_else(|_| cmd.split_whitespace().map(|s| s.to_string()).collect());
     if parts.is_empty() {
-        return json!({ "success": false, "message": "No command provided" });
+        return Err("No command provided".to_string());
     }
 
     let first_part = parts[0].to_lowercase();
@@ -76,19 +75,17 @@ pub async fn run_terminal_command(
         args.push(part);
     }
 
-    let output = create_command(&exe_path).args(&args).output().await;
-
-    match output {
-        Ok(o) => {
-            json!({
-                "success": o.status.success(),
-                "binary": binary_name,
-                "stdout": String::from_utf8_lossy(&o.stdout).to_string(),
-                "stderr": String::from_utf8_lossy(&o.stderr).to_string()
-            })
-        }
-        Err(e) => json!({ "success": false, "message": e.to_string() }),
-    }
+    let output = create_command(&exe_path)
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(TerminalOutput {
+        success: output.status.success(),
+        binary: binary_name.to_string(),
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+    })
 }
 
 pub(crate) fn split_args(s: &str) -> Result<Vec<String>, String> {
@@ -122,7 +119,7 @@ pub async fn push_file(
     device: String,
     file_path: String,
     custom_path: Option<String>,
-) -> serde_json::Value {
+) -> Result<Outcome, String> {
     let adb_path = get_binary_path("adb", custom_path);
 
     let output = create_command(&adb_path)
@@ -134,23 +131,19 @@ pub async fn push_file(
         .output()
         .await;
 
-    match output {
-        Ok(o) => {
-            if o.status.success() {
-                json!({ "success": true, "message": "File pushed to Downloads" })
-            } else {
-                json!({ "success": false, "message": "Transfer failed" })
-            }
-        }
-        Err(e) => json!({ "success": false, "message": e.to_string() }),
-    }
+    let output = output.map_err(|e| e.to_string())?;
+    Ok(if output.status.success() {
+        Outcome::ok("File pushed to Downloads")
+    } else {
+        Outcome::failed("Transfer failed")
+    })
 }
 
 pub async fn install_apk(
     device: String,
     file_path: String,
     custom_path: Option<String>,
-) -> serde_json::Value {
+) -> Result<Outcome, String> {
     let adb_path = get_binary_path("adb", custom_path);
 
     let output = create_command(&adb_path)
@@ -161,17 +154,10 @@ pub async fn install_apk(
         .output()
         .await;
 
-    match output {
-        Ok(o) => {
-            let out_text = String::from_utf8_lossy(&o.stdout);
-            let err_text = String::from_utf8_lossy(&o.stderr);
-
-            if o.status.success() {
-                json!({ "success": true, "message": out_text.trim() })
-            } else {
-                json!({ "success": false, "message": err_text.trim() })
-            }
-        }
-        Err(e) => json!({ "success": false, "message": e.to_string() }),
-    }
+    let output = output.map_err(|e| e.to_string())?;
+    Ok(if output.status.success() {
+        Outcome::ok(String::from_utf8_lossy(&output.stdout).trim())
+    } else {
+        Outcome::failed(String::from_utf8_lossy(&output.stderr).trim())
+    })
 }

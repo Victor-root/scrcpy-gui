@@ -1,27 +1,31 @@
 //! Detecting the installed scrcpy and checking for a newer release.
 
+use crate::outcome::ToolStatus;
 use crate::paths::get_binary_path;
 use crate::process::create_command;
 #[cfg(target_os = "windows")]
 use crate::process::CREATE_NO_WINDOW;
-use serde_json::json;
+use serde::Serialize;
 
-pub async fn check_scrcpy(custom_path: Option<String>) -> serde_json::Value {
+pub async fn check_scrcpy(custom_path: Option<String>) -> ToolStatus {
     let exe_path = get_binary_path("scrcpy", custom_path);
 
     // Check version to verify it exists and is runnable
     let output = create_command(&exe_path).arg("--version").output().await;
 
     match output {
-        Ok(o) if o.status.success() => {
-            json!({ "found": true, "message": "Scrcpy Ready" })
-        }
-        Ok(_) => {
-            json!({ "found": false, "message": "Failed to start scrcpy (Exit Code != 0)" })
-        }
-        Err(_) => {
-            json!({ "found": false, "message": "Scrcpy not found" })
-        }
+        Ok(o) if o.status.success() => ToolStatus {
+            found: true,
+            message: "Scrcpy Ready".to_string(),
+        },
+        Ok(_) => ToolStatus {
+            found: false,
+            message: "Failed to start scrcpy (Exit Code != 0)".to_string(),
+        },
+        Err(_) => ToolStatus {
+            found: false,
+            message: "Scrcpy not found".to_string(),
+        },
     }
 }
 
@@ -132,26 +136,42 @@ pub(crate) fn compare_versions(local: &str, remote: &str) -> bool {
     false
 }
 
-pub async fn check_scrcpy_update(custom_path: Option<String>) -> serde_json::Value {
-    let local_version = match get_local_scrcpy_version(custom_path.clone()) {
-        Some(v) => v,
-        None => {
-            return json!({ "update_available": false, "local_version": null, "latest_version": null, "message": "Scrcpy not installed or not working" })
-        }
+/// Whether a newer scrcpy release exists than the installed one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateInfo {
+    pub update_available: bool,
+    pub local_version: Option<String>,
+    pub latest_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+pub async fn check_scrcpy_update(custom_path: Option<String>) -> UpdateInfo {
+    let Some(local_version) = get_local_scrcpy_version(custom_path) else {
+        return UpdateInfo {
+            update_available: false,
+            local_version: None,
+            latest_version: None,
+            message: Some("Scrcpy not installed or not working".to_string()),
+        };
     };
 
     let latest_version = match get_latest_scrcpy_version().await {
         Ok(v) => v,
         Err(e) => {
-            return json!({ "update_available": false, "local_version": local_version, "latest_version": null, "message": format!("Could not fetch latest release: {}", e) })
+            return UpdateInfo {
+                update_available: false,
+                local_version: Some(local_version),
+                latest_version: None,
+                message: Some(format!("Could not fetch latest release: {}", e)),
+            }
         }
     };
 
-    let update_available = compare_versions(&local_version, &latest_version);
-
-    json!({
-        "update_available": update_available,
-        "local_version": local_version,
-        "latest_version": latest_version
-    })
+    UpdateInfo {
+        update_available: compare_versions(&local_version, &latest_version),
+        local_version: Some(local_version),
+        latest_version: Some(latest_version),
+        message: None,
+    }
 }

@@ -3256,6 +3256,7 @@ name = "scrcpy-gui-v3"
 version = "4.0.1"
 dependencies = [
  "scrcpy-engine",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

@@ -1,30 +1,31 @@
 //! Asking scrcpy what it supports (encoders, cameras, render drivers).
 
+use crate::outcome::ShellOutput;
 use crate::paths::get_binary_path;
 use crate::process::create_command;
-use serde_json::json;
+use serde::Serialize;
 
 pub async fn list_scrcpy_options(
     device: String,
     arg: String,
     custom_path: Option<String>,
-) -> serde_json::Value {
+) -> Result<ShellOutput, String> {
     let exe_path = get_binary_path("scrcpy", custom_path);
 
     let mut command = create_command(&exe_path);
     command.arg("-s").arg(&device).arg(&arg);
 
-    let output = command.output().await;
-
-    match output {
-        Ok(o) => {
-            let out_text = String::from_utf8_lossy(&o.stdout);
-            let err_text = String::from_utf8_lossy(&o.stderr); // scrcpy often prints lists to stderr
-            let combined = format!("{}{}", out_text, err_text);
-            json!({ "success": o.status.success(), "output": combined })
-        }
-        Err(e) => json!({ "success": false, "message": e.to_string() }),
-    }
+    let output = command.output().await.map_err(|e| e.to_string())?;
+    // scrcpy often prints its lists to stderr
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(ShellOutput {
+        success: output.status.success(),
+        output: combined,
+    })
 }
 
 pub(crate) fn detect_host_os() -> &'static str {
@@ -91,59 +92,81 @@ pub(crate) fn detect_render_drivers_from_help(help_output: &str) -> Vec<String> 
         .collect()
 }
 
-pub async fn get_render_drivers(custom_path: Option<String>) -> serde_json::Value {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenderDriver {
+    pub id: String,
+    pub label: String,
+}
+
+/// Which `--render-driver` values this scrcpy build and host OS support.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderDrivers {
+    pub success: bool,
+    pub host_os: String,
+    pub supports_render_driver: bool,
+    pub detected_drivers: Vec<String>,
+    pub supported_drivers: Vec<RenderDriver>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+pub async fn get_render_drivers(custom_path: Option<String>) -> RenderDrivers {
     let exe_path = get_binary_path("scrcpy", custom_path);
-    let host_os = detect_host_os();
+    let host_os = detect_host_os().to_string();
+    let unsupported = |success: bool| RenderDrivers {
+        success,
+        host_os: host_os.clone(),
+        supports_render_driver: false,
+        detected_drivers: Vec::new(),
+        supported_drivers: Vec::new(),
+        diagnostics: None,
+        message: None,
+    };
 
-    let output = create_command(&exe_path).arg("--help").output().await;
-
-    match output {
-        Ok(o) => {
-            let out_text = String::from_utf8_lossy(&o.stdout);
-            let err_text = String::from_utf8_lossy(&o.stderr);
-            let combined = format!("{}{}", out_text, err_text);
-            let lower = combined.to_lowercase();
-
-            let supports_render_driver = lower.contains("--render-driver");
-            if !supports_render_driver {
-                return json!({
-                    "success": true,
-                    "hostOs": host_os,
-                    "supportsRenderDriver": false,
-                    "detectedDrivers": [],
-                    "supportedDrivers": [],
-                    "diagnostics": "scrcpy does not advertise --render-driver in --help output"
-                });
+    let output = match create_command(&exe_path).arg("--help").output().await {
+        Ok(output) => output,
+        Err(e) => {
+            return RenderDrivers {
+                message: Some(e.to_string()),
+                ..unsupported(false)
             }
-
-            let detected_drivers = detect_render_drivers_from_help(&combined);
-            let supported_drivers: Vec<serde_json::Value> = detected_drivers
-                .iter()
-                .filter(|driver| is_driver_allowed_on_os(driver, host_os))
-                .map(|driver| {
-                    json!({
-                        "id": driver,
-                        "label": render_driver_label(driver)
-                    })
-                })
-                .collect();
-
-            json!({
-                "success": o.status.success(),
-                "hostOs": host_os,
-                "supportsRenderDriver": true,
-                "detectedDrivers": detected_drivers,
-                "supportedDrivers": supported_drivers,
-                "diagnostics": "render drivers parsed from scrcpy --help"
-            })
         }
-        Err(e) => json!({
-            "success": false,
-            "hostOs": host_os,
-            "supportsRenderDriver": false,
-            "detectedDrivers": [],
-            "supportedDrivers": [],
-            "message": e.to_string()
-        }),
+    };
+
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if !combined.to_lowercase().contains("--render-driver") {
+        return RenderDrivers {
+            diagnostics: Some(
+                "scrcpy does not advertise --render-driver in --help output".to_string(),
+            ),
+            ..unsupported(true)
+        };
+    }
+
+    let detected_drivers = detect_render_drivers_from_help(&combined);
+    let supported_drivers = detected_drivers
+        .iter()
+        .filter(|driver| is_driver_allowed_on_os(driver, &host_os))
+        .map(|driver| RenderDriver {
+            id: driver.clone(),
+            label: render_driver_label(driver).to_string(),
+        })
+        .collect();
+
+    RenderDrivers {
+        success: output.status.success(),
+        host_os,
+        supports_render_driver: true,
+        detected_drivers,
+        supported_drivers,
+        diagnostics: Some("render drivers parsed from scrcpy --help".to_string()),
+        message: None,
     }
 }

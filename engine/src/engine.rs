@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::events::Events;
+use crate::outcome::Outcome;
 use crate::scrcpy::config::ScrcpyConfig;
 use crate::state::{GnirehtetState, ScrcpyState};
 use crate::{adb, gnirehtet, install, scrcpy, window};
@@ -43,7 +44,7 @@ impl Engine {
         ip: String,
         custom_path: Option<String>,
         silent: Option<bool>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<Outcome, String> {
         adb::connection::adb_connect(&self.events, ip, custom_path, silent).await
     }
 
@@ -52,11 +53,11 @@ impl Engine {
         ip: String,
         code: String,
         custom_path: Option<String>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<Outcome, String> {
         adb::connection::adb_pair(&self.events, ip, code, custom_path).await
     }
 
-    pub async fn kill_adb(&self, custom_path: Option<String>) -> Result<serde_json::Value, String> {
+    pub async fn kill_adb(&self, custom_path: Option<String>) -> Result<Outcome, String> {
         adb::connection::kill_adb(&self.events, custom_path).await
     }
 
@@ -101,7 +102,7 @@ impl Engine {
         &self,
         device: String,
         custom_path: Option<String>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<Outcome, String> {
         gnirehtet::relay::start_reverse_tethering(
             &self.events,
             &self.gnirehtet,

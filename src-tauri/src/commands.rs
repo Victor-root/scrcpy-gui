@@ -1,67 +1,90 @@
 //! The webview's door into the engine: every `invoke` name the front end uses
 //! maps to one engine call, with no logic of its own.
 
-use scrcpy_engine::{Engine, ScrcpyConfig};
-use serde_json::Value;
+use scrcpy_engine::{
+    Engine, Outcome, RenderDrivers, ScrcpyConfig, ShellOutput, TerminalOutput, ToolStatus, UpdateInfo,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
+/// The webview reads a failed-to-start command as `{ success: false, message }`.
+fn reported<T: Serialize>(result: Result<T, String>) -> Value {
+    match result {
+        Ok(value) => json!(value),
+        Err(message) => json!({ "success": false, "message": message }),
+    }
+}
+
+/// The webview reads a failed listing as `{ error: true, message }`.
+fn listing<T>(result: Result<T, String>, wrap: impl FnOnce(T) -> Value) -> Value {
+    match result {
+        Ok(value) => wrap(value),
+        Err(message) => json!({ "error": true, "message": message }),
+    }
+}
+
 #[tauri::command]
-pub async fn check_scrcpy(custom_path: Option<String>) -> Value {
+pub async fn check_scrcpy(custom_path: Option<String>) -> ToolStatus {
     scrcpy_engine::check_scrcpy(custom_path).await
 }
 
 #[tauri::command]
 pub async fn get_devices(custom_path: Option<String>) -> Value {
-    scrcpy_engine::get_devices(custom_path).await
+    listing(scrcpy_engine::get_devices(custom_path).await, |found| {
+        json!({ "error": false, "devices": found.serials, "deviceModels": found.models })
+    })
 }
 
 #[tauri::command]
 pub async fn get_mdns_devices(custom_path: Option<String>) -> Value {
-    scrcpy_engine::get_mdns_devices(custom_path).await
+    listing(scrcpy_engine::get_mdns_devices(custom_path).await, |services| {
+        json!({ "error": false, "services": services })
+    })
 }
 
 #[tauri::command]
-pub async fn adb_connect(engine: State<'_, Engine>, ip: String, custom_path: Option<String>, silent: Option<bool>) -> Result<Value, String> {
+pub async fn adb_connect(engine: State<'_, Engine>, ip: String, custom_path: Option<String>, silent: Option<bool>) -> Result<Outcome, String> {
     engine.adb_connect(ip, custom_path, silent).await
 }
 
 #[tauri::command]
-pub async fn adb_pair(engine: State<'_, Engine>, ip: String, code: String, custom_path: Option<String>) -> Result<Value, String> {
+pub async fn adb_pair(engine: State<'_, Engine>, ip: String, code: String, custom_path: Option<String>) -> Result<Outcome, String> {
     engine.adb_pair(ip, code, custom_path).await
 }
 
 #[tauri::command]
 pub async fn adb_shell(device: String, command: String, custom_path: Option<String>) -> Value {
-    scrcpy_engine::adb_shell(device, command, custom_path).await
+    reported::<ShellOutput>(scrcpy_engine::adb_shell(device, command, custom_path).await)
 }
 
 #[tauri::command]
 pub async fn run_terminal_command(device: Option<String>, cmd: String, custom_path: Option<String>) -> Value {
-    scrcpy_engine::run_terminal_command(device, cmd, custom_path).await
+    reported::<TerminalOutput>(scrcpy_engine::run_terminal_command(device, cmd, custom_path).await)
 }
 
 #[tauri::command]
 pub async fn push_file(device: String, file_path: String, custom_path: Option<String>) -> Value {
-    scrcpy_engine::push_file(device, file_path, custom_path).await
+    reported::<Outcome>(scrcpy_engine::push_file(device, file_path, custom_path).await)
 }
 
 #[tauri::command]
 pub async fn install_apk(device: String, file_path: String, custom_path: Option<String>) -> Value {
-    scrcpy_engine::install_apk(device, file_path, custom_path).await
+    reported::<Outcome>(scrcpy_engine::install_apk(device, file_path, custom_path).await)
 }
 
 #[tauri::command]
-pub async fn kill_adb(engine: State<'_, Engine>, custom_path: Option<String>) -> Result<Value, String> {
+pub async fn kill_adb(engine: State<'_, Engine>, custom_path: Option<String>) -> Result<Outcome, String> {
     engine.kill_adb(custom_path).await
 }
 
 #[tauri::command]
 pub async fn list_scrcpy_options(device: String, arg: String, custom_path: Option<String>) -> Value {
-    scrcpy_engine::list_scrcpy_options(device, arg, custom_path).await
+    reported::<ShellOutput>(scrcpy_engine::list_scrcpy_options(device, arg, custom_path).await)
 }
 
 #[tauri::command]
-pub async fn get_render_drivers(custom_path: Option<String>) -> Value {
+pub async fn get_render_drivers(custom_path: Option<String>) -> RenderDrivers {
     scrcpy_engine::get_render_drivers(custom_path).await
 }
 
@@ -88,12 +111,12 @@ pub async fn stop_scrcpy(engine: State<'_, Engine>, device: String) -> Result<()
 }
 
 #[tauri::command]
-pub async fn check_gnirehtet(custom_path: Option<String>) -> Value {
+pub async fn check_gnirehtet(custom_path: Option<String>) -> ToolStatus {
     scrcpy_engine::check_gnirehtet(custom_path).await
 }
 
 #[tauri::command]
-pub async fn start_reverse_tethering(engine: State<'_, Engine>, device: String, custom_path: Option<String>) -> Result<Value, String> {
+pub async fn start_reverse_tethering(engine: State<'_, Engine>, device: String, custom_path: Option<String>) -> Result<Outcome, String> {
     engine.start_reverse_tethering(device, custom_path).await
 }
 
@@ -128,7 +151,7 @@ pub async fn get_scrcpy_bin_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn check_scrcpy_update(custom_path: Option<String>) -> Value {
+pub async fn check_scrcpy_update(custom_path: Option<String>) -> UpdateInfo {
     scrcpy_engine::check_scrcpy_update(custom_path).await
 }
 

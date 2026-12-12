@@ -1,10 +1,10 @@
 //! Reverse tethering ("internet sharing") through the Gnirehtet relay server.
 
 use crate::events::{Event, Events};
+use crate::outcome::{Outcome, ToolStatus};
 use crate::paths::get_binary_path;
 use crate::process::create_command;
 use crate::state::GnirehtetState;
-use serde_json::json;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -117,7 +117,7 @@ pub(crate) async fn deactivate_gnirehtet_device(
     }
 }
 
-pub async fn check_gnirehtet(custom_path: Option<String>) -> serde_json::Value {
+pub async fn check_gnirehtet(custom_path: Option<String>) -> ToolStatus {
     let exe_path = get_binary_path("gnirehtet", custom_path);
 
     // Unlike scrcpy/adb, gnirehtet has no --help/--version flag: an unknown
@@ -126,15 +126,18 @@ pub async fn check_gnirehtet(custom_path: Option<String>) -> serde_json::Value {
     let output = create_command(&exe_path).output().await;
 
     match output {
-        Ok(o) if o.status.success() => {
-            json!({ "found": true, "message": "Gnirehtet Ready" })
-        }
-        Ok(_) => {
-            json!({ "found": false, "message": "Failed to start gnirehtet (Exit Code != 0)" })
-        }
-        Err(_) => {
-            json!({ "found": false, "message": "Gnirehtet not found" })
-        }
+        Ok(o) if o.status.success() => ToolStatus {
+            found: true,
+            message: "Gnirehtet Ready".to_string(),
+        },
+        Ok(_) => ToolStatus {
+            found: false,
+            message: "Failed to start gnirehtet (Exit Code != 0)".to_string(),
+        },
+        Err(_) => ToolStatus {
+            found: false,
+            message: "Gnirehtet not found".to_string(),
+        },
     }
 }
 
@@ -143,7 +146,7 @@ pub async fn start_reverse_tethering(
     state: &Arc<GnirehtetState>,
     device: String,
     custom_path: Option<String>,
-) -> Result<serde_json::Value, String> {
+) -> Result<Outcome, String> {
     let adb_path = get_binary_path("adb", custom_path.clone());
     let gnirehtet_path = get_binary_path("gnirehtet", custom_path);
 
@@ -272,7 +275,7 @@ pub async fn start_reverse_tethering(
             err_text
         };
         events.log(format!("[GNIREHTET] {}", message));
-        return Ok(json!({ "success": false, "message": message }));
+        return Ok(Outcome::failed(message));
     }
 
     state.active_devices.lock().unwrap().insert(device.clone());
@@ -281,7 +284,7 @@ pub async fn start_reverse_tethering(
         device
     ));
 
-    Ok(json!({ "success": true }))
+    Ok(Outcome::ok(""))
 }
 
 pub async fn stop_reverse_tethering(
