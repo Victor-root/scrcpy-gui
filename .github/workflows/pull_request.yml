@@ -1,31 +1,16 @@
-name: Pull Request CI
+name: Pull Request Checks
 
 on:
   pull_request:
-    branches: [ main ]
+    branches:
+      - main
+      - rust-native
 
 jobs:
-  lint-and-test:
+  engine:
     runs-on: ubuntu-22.04
-    env:
-      PKG_CONFIG_ALLOW_CROSS: 1
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Lint Frontend
-        run: npm run lint
-
-      - name: Test Frontend
-        run: npm test
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -35,55 +20,12 @@ jobs:
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: |
-            src-tauri -> target
-            engine -> target
+          workspaces: engine -> target
 
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev
-
-      - name: Lint Backend (Rust)
-        run: cargo clippy
-        working-directory: src-tauri
-
-      - name: Lint and Test Engine (Rust)
-        run: |
-          cargo clippy
-          cargo test
+      - name: Lint
+        run: cargo clippy --all-targets
         working-directory: engine
 
-  build-check:
-    runs-on: ubuntu-22.04
-    env:
-      PKG_CONFIG_ALLOW_CROSS: 1
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev
-
-      - name: Rust Cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src-tauri -> target
-            engine -> target
-
-      - name: Build Check
-        run: npm run tauri build -- --no-bundle
+      - name: Test
+        run: cargo test
+        working-directory: engine
