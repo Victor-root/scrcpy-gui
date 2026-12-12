@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use crate::devices::DeviceSnapshot;
+use crate::settings::Settings;
+
 /// A downloadable tool the engine installs next to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Component {
@@ -15,7 +18,7 @@ pub enum DownloadStage {
 }
 
 /// Everything the engine reports to whoever drives it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Log(String),
     SessionStatus {
@@ -35,15 +38,31 @@ pub enum Event {
         component: Component,
         percent: u64,
     },
+    /// Internet sharing was switched on or off for a device.
+    InternetSharing {
+        device: String,
+        active: bool,
+    },
+    /// The shared relay died: every device lost internet sharing at once.
     RelayDown,
+    DevicesChanged(DeviceSnapshot),
+    DeviceAdded {
+        serial: String,
+    },
+    DeviceRemoved {
+        serial: String,
+    },
+    /// A refresh started or finished; true while one is under way.
+    DevicesSyncing(bool),
+    SettingsChanged(Box<Settings>),
 }
 
 /// Cheap-to-clone handle the engine uses to push [`Event`]s to its host.
 #[derive(Clone)]
-pub struct Events(Arc<dyn Fn(Event) + Send + Sync>);
+pub(crate) struct Events(Arc<dyn Fn(Event) + Send + Sync>);
 
 impl Events {
-    pub fn new(sink: impl Fn(Event) + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(sink: impl Fn(Event) + Send + Sync + 'static) -> Self {
         Self(Arc::new(sink))
     }
 

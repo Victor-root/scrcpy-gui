@@ -253,48 +253,12 @@ pub(crate) fn build_scrcpy_args(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::*;
 
     fn base_config(session_mode: &str) -> ScrcpyConfig {
         ScrcpyConfig {
             device: "device1".to_string(),
             session_mode: session_mode.to_string(),
-            bitrate: None,
-            fps: None,
-            stay_awake: None,
-            turn_off: None,
-            audio_enabled: None,
-            audio_codec: None,
-            always_on_top: None,
-            fullscreen: None,
-            borderless: None,
-            record: None,
-            record_path: None,
-            scrcpy_path: None,
-            otg_pure: None,
-            camera_facing: None,
-            camera_id: None,
-            codec: None,
-            camera_ar: None,
-            camera_high_speed: None,
-            vd_width: None,
-            vd_height: None,
-            vd_dpi: None,
-            rotation: None,
-            res: None,
-            hid_keyboard: None,
-            hid_mouse: None,
-            disable_mouse_hover: None,
-            render_driver: None,
-            flex_display: None,
-            camera_torch: None,
-            camera_zoom: None,
-            background_color: None,
-            keep_active: None,
-            vsync: None,
-            window_x: None,
-            window_y: None,
-            clipboard_autosync: None,
+            ..ScrcpyConfig::empty()
         }
     }
 

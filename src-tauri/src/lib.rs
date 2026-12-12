@@ -3,31 +3,40 @@ mod commands;
 // borderless-window drag), wired to the engine.
 mod shortcuts;
 
-use scrcpy_engine::{Component, DownloadStage, Engine, Event, Events};
+use scrcpy_engine::{Component, DownloadStage, Engine, EngineOptions, Event};
 use serde_json::json;
 use tauri::{Emitter, Manager};
 
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 
-/// The engine's events, forwarded to the webview under the names and shapes it listens to.
-fn forward_events(app: tauri::AppHandle) -> Events {
-    Events::new(move |event| {
-        let _ = match event {
-            Event::Log(message) => app.emit("scrcpy-log", message),
-            Event::SessionStatus { device, running } => app.emit("scrcpy-status", json!({ "device": device, "running": running })),
-            Event::WindowPos { device, x, y } => app.emit("scrcpy-window-pos", json!({ "device": device, "x": x, "y": y })),
-            Event::Download { component, stage } => app.emit("scrcpy-status", download_status(component, stage)),
-            Event::DownloadProgress { component, percent } => app.emit(
-                match component {
-                    Component::Scrcpy => "download-progress",
-                    Component::Gnirehtet => "gnirehtet-download-progress",
-                },
-                json!({ "percent": percent }),
-            ),
-            Event::RelayDown => app.emit("scrcpy-status", json!({ "type": "gnirehtet-relay-down" })),
-        };
-    })
+/// The engine's events, forwarded to the webview under the names and shapes it
+/// listens to. Events only the engine's own front ends use are not forwarded.
+fn forward_event(app: &tauri::AppHandle, event: Event) {
+    let _ = match event {
+        Event::Log(message) => app.emit("scrcpy-log", message),
+        Event::SessionStatus { device, running } => {
+            app.emit("scrcpy-status", json!({ "device": device, "running": running }))
+        }
+        Event::WindowPos { device, x, y } => {
+            app.emit("scrcpy-window-pos", json!({ "device": device, "x": x, "y": y }))
+        }
+        Event::Download { component, stage } => app.emit("scrcpy-status", download_status(component, stage)),
+        Event::DownloadProgress { component, percent } => app.emit(
+            match component {
+                Component::Scrcpy => "download-progress",
+                Component::Gnirehtet => "gnirehtet-download-progress",
+            },
+            json!({ "percent": percent }),
+        ),
+        Event::RelayDown => app.emit("scrcpy-status", json!({ "type": "gnirehtet-relay-down" })),
+        Event::InternetSharing { .. }
+        | Event::DevicesChanged(_)
+        | Event::DeviceAdded { .. }
+        | Event::DeviceRemoved { .. }
+        | Event::DevicesSyncing(_)
+        | Event::SettingsChanged(_) => Ok(()),
+    };
 }
 
 fn download_status(component: Component, stage: DownloadStage) -> serde_json::Value {
@@ -112,7 +121,10 @@ pub fn run() {
 
     let app = builder
         .setup(|app| {
-            app.manage(Engine::new(forward_events(app.handle().clone())));
+            let handle = app.handle().clone();
+            app.manage(Engine::new(EngineOptions::default(), move |event| {
+                forward_event(&handle, event)
+            }));
 
             // Ctrl+Alt+Shift+C (recentre the active mirror window) on every
             // platform, plus Ctrl+Alt+Shift+W (drag the borderless window) on
