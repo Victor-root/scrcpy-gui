@@ -1,5 +1,5 @@
-//! Typed results shared by the engine's operations. Their serialized shape is
-//! a stable shape, for front ends that read them as JSON.
+//! Typed results shared by the engine's operations. They serialize to a stable
+//! JSON shape, for front ends that read them that way.
 
 use serde::Serialize;
 
