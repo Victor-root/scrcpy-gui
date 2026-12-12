@@ -1,35 +1,26 @@
 mod commands;
-// Windows-only: drag the borderless scrcpy window with the mouse
-// (Ctrl+Alt+Shift+W).
-#[cfg(target_os = "windows")]
-mod grab;
-// Cross-platform global OS shortcuts (e.g. Ctrl+Alt+Shift+C to recentre the
-// active mirror window), shared with grab.rs's Windows-only drag toggle.
+// Cross-platform global OS shortcuts (recentre, screenshot, and on Windows the
+// borderless-window drag), wired to the engine.
 mod shortcuts;
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
-use tauri::Manager;
-use tokio::process::Child;
+
+use scrcpy_engine::{Engine, Event, Events};
+use serde_json::json;
+use tauri::{Emitter, Manager};
 
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 
-pub struct ScrcpyState {
-    pub processes: Mutex<HashMap<String, Child>>,
-    pub active_device: Mutex<Option<String>>,
-    /// A raw window position captured by `stop_scrcpy` right before it kills
-    /// the process (the window is still exactly where the user left it at
-    /// that instant), handed off to the run_scrcpy monitor loop so it can
-    /// apply its already-learned decoration offset instead of persisting its
-    /// own periodic sample, which can be a few seconds stale. See
-    /// `resolve_window_pos_to_persist` in commands.rs.
-    pub final_capture_hint: Mutex<HashMap<String, (i32, i32)>>,
-}
-
-#[derive(Default)]
-pub struct GnirehtetState {
-    pub relay: Mutex<Option<Child>>,
-    pub active_devices: Mutex<HashSet<String>>,
+/// The engine's events, forwarded to the webview under the names it listens to.
+fn forward_events(app: tauri::AppHandle) -> Events {
+    Events::new(move |event| {
+        let _ = match event {
+            Event::Log(message) => app.emit("scrcpy-log", message),
+            Event::Status(payload) => app.emit("scrcpy-status", payload),
+            Event::WindowPos { device, x, y } => app.emit("scrcpy-window-pos", json!({ "device": device, "x": x, "y": y })),
+            Event::DownloadProgress { percent } => app.emit("download-progress", json!({ "percent": percent })),
+            Event::GnirehtetDownloadProgress { percent } => app.emit("gnirehtet-download-progress", json!({ "percent": percent })),
+        };
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -101,12 +92,7 @@ pub fn run() {
 
     let app = builder
         .setup(|app| {
-            app.manage(ScrcpyState {
-                processes: Mutex::new(HashMap::new()),
-                active_device: Mutex::new(None),
-                final_capture_hint: Mutex::new(HashMap::new()),
-            });
-            app.manage(GnirehtetState::default());
+            app.manage(Engine::new(forward_events(app.handle().clone())));
 
             // Ctrl+Alt+Shift+C (recentre the active mirror window) on every
             // platform, plus Ctrl+Alt+Shift+W (drag the borderless window) on
@@ -117,7 +103,7 @@ pub fn run() {
 
             // Windows-only: start the drag-follow thread backing Ctrl+Alt+Shift+W.
             #[cfg(target_os = "windows")]
-            grab::register(app.handle());
+            scrcpy_engine::grab::register(app.state::<Engine>().scrcpy_state().clone());
 
             // Show splashscreen instantly
             if let Some(splash_window) = app.get_webview_window("splashscreen") {
@@ -154,7 +140,7 @@ pub fn run() {
             commands::start_reverse_tethering,
             commands::stop_reverse_tethering,
             close_splashscreen,
-            get_app_version
+            commands::get_app_version
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -163,18 +149,9 @@ pub fn run() {
         // Internet sharing must never outlive the app itself: if the relay
         // server is still running when the app exits, kill it here.
         if let tauri::RunEvent::Exit = event {
-            let gnirehtet_state = app_handle.state::<GnirehtetState>();
-            let relay_child = gnirehtet_state.relay.lock().unwrap().take();
-            if let Some(mut child) = relay_child {
-                let _ = child.start_kill();
-            }
+            app_handle.state::<Engine>().shutdown();
         }
     });
-}
-
-#[tauri::command]
-fn get_app_version(app: tauri::AppHandle) -> String {
-    app.package_info().version.to_string()
 }
 
 #[tauri::command]

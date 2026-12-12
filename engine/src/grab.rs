@@ -15,10 +15,8 @@
 //! review, or to split out into its own change.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
-
-use tauri::{AppHandle, Manager, Runtime};
-use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -37,34 +35,21 @@ use crate::ScrcpyState;
 /// reach it.
 static GRAB_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-// Ctrl+Alt+Shift+W, all four keys sit under the left hand, so it is a
-// one-handed shortcut. RegisterHotKey makes the combo global (consumed
-// system-wide while registered), so it is deliberately an uncommon four-key
-// chord that steers clear of scrcpy's own shortcuts (all MOD(Alt/Super)+key)
-// and the GUI's (none).
-pub fn toggle_shortcut() -> Shortcut {
-    Shortcut::new(
-        Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT),
-        Code::KeyW,
-    )
-}
-
-/// Flip the grab on/off. Called from `shortcuts.rs`'s shared global-shortcut
-/// handler on the key-down edge of [`toggle_shortcut`].
+/// Flip the grab on/off. Meant to be wired to a global
+/// hotkey by the front end (the app uses Ctrl+Alt+Shift+W, a four-key chord that
+/// steers clear of scrcpy's own shortcuts, which are all MOD(Alt/Super)+key).
 pub fn toggle() {
     GRAB_ACTIVE.fetch_xor(true, Ordering::SeqCst);
 }
 
-/// Start the follow thread. Call from the app's `setup` (main thread); the
-/// shortcut itself is registered by `shortcuts.rs`.
-pub fn register<R: Runtime>(app: &AppHandle<R>) {
-    let handle = app.clone();
-    std::thread::spawn(move || follow_loop(handle));
+/// Start the follow thread. The hotkey that calls [`toggle`] is the front end's job.
+pub fn register(state: Arc<ScrcpyState>) {
+    std::thread::spawn(move || follow_loop(state));
 }
 
 /// Background loop: while a grab is active, keep the grabbed window under the
 /// cursor and watch for the left-click that drops it. Sleeps cheaply when idle.
-fn follow_loop<R: Runtime>(app: AppHandle<R>) {
+fn follow_loop(state: Arc<ScrcpyState>) {
     // Everything below runs on this one thread: the raw HWND in `grabbed` and the
     // mouse hook both stay thread-local.
     let mut grabbed: Option<GrabbedWindow> = None;
@@ -81,7 +66,7 @@ fn follow_loop<R: Runtime>(app: AppHandle<R>) {
         // Arm on the first tick of a new grab: attach to the focused window (only
         // if it is one of our scrcpy windows) and install the click-to-drop hook.
         if grabbed.is_none() {
-            match GrabbedWindow::arm(&app) {
+            match GrabbedWindow::arm(&state) {
                 Some(g) => {
                     grabbed = Some(g);
                     hook = install_hook();
@@ -117,14 +102,14 @@ struct GrabbedWindow {
 }
 
 impl GrabbedWindow {
-    fn arm<R: Runtime>(app: &AppHandle<R>) -> Option<GrabbedWindow> {
+    fn arm(state: &ScrcpyState) -> Option<GrabbedWindow> {
         let fg = unsafe { GetForegroundWindow() };
         if fg.0.is_null() {
             return None;
         }
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
-        if pid == 0 || !pid_is_ours(app, pid) {
+        if pid == 0 || !pid_is_ours(state, pid) {
             return None;
         }
         // Refuse a maximized window: SetWindowPos with SWP_NOSIZE would drag it
@@ -206,8 +191,8 @@ fn pump_messages() {
 }
 
 /// True if `pid` is one of the scrcpy processes we launched.
-fn pid_is_ours<R: Runtime>(app: &AppHandle<R>, pid: u32) -> bool {
-    app.state::<ScrcpyState>()
+fn pid_is_ours(state: &ScrcpyState, pid: u32) -> bool {
+    state
         .processes
         .lock()
         .unwrap()
