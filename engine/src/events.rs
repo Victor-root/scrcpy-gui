@@ -1,15 +1,41 @@
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+/// A downloadable tool the engine installs next to the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Component {
+    Scrcpy,
+    Gnirehtet,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadStage {
+    Fetching { platform: String },
+    Extracting,
+    Complete { path: String },
+}
 
 /// Everything the engine reports to whoever drives it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Log(String),
-    Status(Value),
-    WindowPos { device: String, x: i32, y: i32 },
-    DownloadProgress { percent: u64 },
-    GnirehtetDownloadProgress { percent: u64 },
+    SessionStatus {
+        device: String,
+        running: bool,
+    },
+    WindowPos {
+        device: String,
+        x: i32,
+        y: i32,
+    },
+    Download {
+        component: Component,
+        stage: DownloadStage,
+    },
+    DownloadProgress {
+        component: Component,
+        percent: u64,
+    },
+    RelayDown,
 }
 
 /// Cheap-to-clone handle the engine uses to push [`Event`]s to its host.
@@ -29,23 +55,26 @@ impl Events {
         self.emit(Event::Log(message.into()));
     }
 
-    pub(crate) fn status(&self, payload: Value) {
-        self.emit(Event::Status(payload));
-    }
-
     pub(crate) fn session(&self, device: &str, running: bool) {
-        self.status(json!({ "device": device, "running": running }));
+        self.emit(Event::SessionStatus {
+            device: device.to_string(),
+            running,
+        });
     }
 
     pub(crate) fn window_pos(&self, device: &str, x: i32, y: i32) {
-        self.emit(Event::WindowPos { device: device.to_string(), x, y });
+        self.emit(Event::WindowPos {
+            device: device.to_string(),
+            x,
+            y,
+        });
     }
 
-    pub(crate) fn download_progress(&self, percent: u64) {
-        self.emit(Event::DownloadProgress { percent });
+    pub(crate) fn download_stage(&self, component: Component, stage: DownloadStage) {
+        self.emit(Event::Download { component, stage });
     }
 
-    pub(crate) fn gnirehtet_download_progress(&self, percent: u64) {
-        self.emit(Event::GnirehtetDownloadProgress { percent });
+    pub(crate) fn download_progress(&self, component: Component, percent: u64) {
+        self.emit(Event::DownloadProgress { component, percent });
     }
 }

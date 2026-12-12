@@ -3,24 +3,44 @@ mod commands;
 // borderless-window drag), wired to the engine.
 mod shortcuts;
 
-use scrcpy_engine::{Engine, Event, Events};
+use scrcpy_engine::{Component, DownloadStage, Engine, Event, Events};
 use serde_json::json;
 use tauri::{Emitter, Manager};
 
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 
-/// The engine's events, forwarded to the webview under the names it listens to.
+/// The engine's events, forwarded to the webview under the names and shapes it listens to.
 fn forward_events(app: tauri::AppHandle) -> Events {
     Events::new(move |event| {
         let _ = match event {
             Event::Log(message) => app.emit("scrcpy-log", message),
-            Event::Status(payload) => app.emit("scrcpy-status", payload),
+            Event::SessionStatus { device, running } => app.emit("scrcpy-status", json!({ "device": device, "running": running })),
             Event::WindowPos { device, x, y } => app.emit("scrcpy-window-pos", json!({ "device": device, "x": x, "y": y })),
-            Event::DownloadProgress { percent } => app.emit("download-progress", json!({ "percent": percent })),
-            Event::GnirehtetDownloadProgress { percent } => app.emit("gnirehtet-download-progress", json!({ "percent": percent })),
+            Event::Download { component, stage } => app.emit("scrcpy-status", download_status(component, stage)),
+            Event::DownloadProgress { component, percent } => app.emit(
+                match component {
+                    Component::Scrcpy => "download-progress",
+                    Component::Gnirehtet => "gnirehtet-download-progress",
+                },
+                json!({ "percent": percent }),
+            ),
+            Event::RelayDown => app.emit("scrcpy-status", json!({ "type": "gnirehtet-relay-down" })),
         };
     })
+}
+
+fn download_status(component: Component, stage: DownloadStage) -> serde_json::Value {
+    let suffix = match component {
+        Component::Scrcpy => "",
+        Component::Gnirehtet => "-gnirehtet",
+    };
+    let (kind, message) = match stage {
+        DownloadStage::Fetching { platform } => ("downloading", format!("Fetching latest {} release...", platform)),
+        DownloadStage::Extracting => ("downloading", "Extracting binaries...".to_string()),
+        DownloadStage::Complete { path } => ("download-complete", path),
+    };
+    json!({ "type": format!("{}{}", kind, suffix), "success": true, "message": message })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -113,7 +133,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::greet,
             commands::check_scrcpy,
             commands::get_devices,
             commands::adb_connect,

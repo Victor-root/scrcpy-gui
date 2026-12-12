@@ -6,11 +6,6 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
-pub fn greet(name: &str) -> String {
-    scrcpy_engine::greet(name)
-}
-
-#[tauri::command]
 pub async fn check_scrcpy(custom_path: Option<String>) -> Value {
     scrcpy_engine::check_scrcpy(custom_path).await
 }
