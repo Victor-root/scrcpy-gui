@@ -10,7 +10,7 @@ use crate::scene::Renderer;
 use crate::theme::{Palette, ThemeMode, DEFAULT_ACCENT};
 use crate::ui::{hid, FieldState, Id, Ui};
 use scrcpy_engine::{
-    Component, DeviceSnapshot, DownloadStage, Engine, EngineOptions, Event, ScrcpyConfig, Settings, SettingsStore,
+    Component, DeviceSnapshot, DownloadStage, Engine, EngineOptions, Event, MdnsService, ScrcpyConfig, Settings, SettingsStore,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +21,7 @@ pub const MIN_H: f32 = 800.0;
 pub enum Modal {
     Settings,
     Wifi,
+    Pair,
     Console,
 }
 
@@ -124,6 +125,9 @@ pub struct State {
     pub dirty_restart: bool,
     pub wifi_result: Option<WifiResult>,
     pub wifi_busy: bool,
+    /// The discovered device the pairing dialog is about, by mDNS name.
+    pub pair_name: String,
+    pub pair_poll_at: f64,
     pub digit_fields: HashSet<Id>,
     pub dialog_open: bool,
     pub hotkeys: [bool; 3],
@@ -271,6 +275,8 @@ impl App {
             dirty_restart: false,
             wifi_result: None,
             wifi_busy: false,
+            pair_name: String::new(),
+            pair_poll_at: 0.0,
             digit_fields: HashSet::new(),
             dialog_open: false,
             hotkeys: [false; 3],
@@ -572,9 +578,33 @@ impl App {
         self.st.pop = false;
         self.st.modal = Some(m);
         self.st.modal_open = true;
-        if m == Modal::Wifi {
+        if matches!(m, Modal::Wifi | Modal::Pair) {
             self.st.wifi_result = None;
         }
+    }
+
+    /// Devices advertising wireless debugging that are not connected yet, once each,
+    /// preferring the record that says the pairing screen is open.
+    pub fn discovered(&self) -> Vec<MdnsService> {
+        let serials: Vec<&String> = self.st.devices.devices.iter().map(|d| &d.serial).collect();
+        let mut out: Vec<MdnsService> = Vec::new();
+        for s in &self.st.devices.discovered {
+            if serials.iter().any(|d| **d == s.address || d.contains(&s.name)) {
+                continue;
+            }
+            match out.iter_mut().find(|o| o.name == s.name) {
+                Some(o) if s.service.contains("pairing") => *o = s.clone(),
+                Some(_) => {}
+                None => out.push(s.clone()),
+            }
+        }
+        out
+    }
+
+    pub fn open_pair(&mut self, name: &str) {
+        self.st.pair_name = name.to_string();
+        self.st.pair_poll_at = 0.0;
+        self.open_modal(Modal::Pair);
     }
 
     pub fn close_modal(&mut self) {
@@ -619,7 +649,14 @@ impl App {
             Msg::Pair(addr, r) => {
                 self.st.wifi_busy = false;
                 self.st.wifi_result = Some(match r {
-                    Ok(p) if p.outcome.success => WifiResult { ok: true, msg: self.ui.tr(S::Paired).replace("{a}", &addr), hint: None },
+                    Ok(p) if p.outcome.success => {
+                        let msg = self.ui.tr(S::Paired).replace("{a}", &addr);
+                        if self.st.modal == Some(Modal::Pair) {
+                            self.close_modal();
+                            self.toast(Icon::Check, &msg);
+                        }
+                        WifiResult { ok: true, msg, hint: None }
+                    }
                     Ok(_) => WifiResult { ok: false, msg: self.ui.tr(S::PairFail).to_string(), hint: None },
                     Err(e) => WifiResult { ok: false, msg: e, hint: None },
                 });

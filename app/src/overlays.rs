@@ -298,17 +298,26 @@ impl App {
         self.ui.sc.shadow(r.offset(0.0, 10.0), 18.0, 36.0, p.shadow.alpha(t));
         self.ui.sc.fill(r, 18.0, p.surface);
         self.ui.sc.stroke(r, 18.0, 1.0, p.line_strong);
-        let (icon, title, sub) = match kind {
-            Modal::Settings => (Icon::Gear, S::SettingsTitle, S::SettingsSub),
-            Modal::Wifi => (Icon::Wifi, S::WifiTitle, S::WifiSub),
-            Modal::Console => (Icon::Terminal, S::Activity, S::Activity),
+        let target = self.discovered().into_iter().find(|d| d.name == self.st.pair_name);
+        let ready = target.as_ref().is_some_and(|d| d.service.contains("pairing"));
+        let (icon, title, subtitle) = match kind {
+            Modal::Settings => (Icon::Gear, S::SettingsTitle, self.ui.tr(S::SettingsSub).to_string()),
+            Modal::Wifi => (Icon::Wifi, S::WifiTitle, self.ui.tr(S::WifiSub).to_string()),
+            Modal::Pair => {
+                let name = self.st.pair_name.trim_start_matches("adb-");
+                let sub = match &target {
+                    Some(d) => format!("{} ({})", d.address, name),
+                    None => name.to_string(),
+                };
+                (Icon::Link, if ready { S::PairTitle } else { S::PairNotReady }, sub)
+            }
+            Modal::Console => (Icon::Terminal, S::Activity, "adb, scrcpy, Gnirehtet".to_string()),
         };
         let tile = RectF::new(r.x + 18.0, r.y + 16.0, 34.0, 34.0);
         self.ui.sc.fill(tile, 10.0, p.accent_soft2);
         self.ui.sc.icon(icon, tile.cx(), tile.cy(), 20.0, p.accent_ink);
         self.ui.label(F14S, self.ui.tr(title), r.x + 63.0, r.y + 26.0, p.text);
-        let subtitle = if kind == Modal::Console { "adb, scrcpy, Gnirehtet" } else { self.ui.tr(sub) };
-        self.ui.label(T12, subtitle, r.x + 63.0, r.y + 44.0, p.text3);
+        self.ui.label_fit(T12, &subtitle, r.x + 63.0, r.y + 44.0, r.w - 63.0 - 60.0, p.text3);
         let xb = RectF::new(r.right() - 16.0 - 34.0, r.y + 14.0, 34.0, 34.0);
         if self.ui.icon_button(hid("modalx", 0), xb, Icon::X, true, false, self.ui.tr(S::Close)) {
             self.close_modal();
@@ -330,6 +339,7 @@ impl App {
         match kind {
             Modal::Settings => self.settings_body(body, r),
             Modal::Wifi => self.wifi_body(body, r),
+            Modal::Pair => self.pair_body(body, r, target.map(|d| d.address).filter(|_| ready)),
             Modal::Console => {}
         }
     }
@@ -501,6 +511,55 @@ impl App {
         self.wifi_result_box(b, y);
     }
 
+    /// The dialog behind a discovered device: the pairing code when its pairing
+    /// screen is open, otherwise where to go on the device.
+    fn pair_body(&mut self, b: RectF, r: RectF, address: Option<String>) {
+        let p = self.ui.pal;
+        let by = r.bottom() - 14.0 - 36.0;
+        let Some(address) = address else {
+            let mut y = b.y + 6.0;
+            for l in self.ui.text.wrap(T125, self.ui.tr(S::PairNotReadyBody), b.w) {
+                self.ui.label(T125, &l, b.x, y + 9.0, p.text2);
+                y += 19.0;
+            }
+            let rot = (((self.ui.now / 40.0) as u32) % 24) as u8;
+            self.ui.animating = true;
+            self.ui.sc.icon_rot(Icon::Refresh, b.x + 8.0, y + 26.0, 16.0, p.text3, rot);
+            self.ui.label(T125, self.ui.tr(S::PairSearching), b.x + 24.0, y + 26.0, p.text3);
+            if self.ui.now >= self.st.pair_poll_at {
+                self.st.pair_poll_at = self.ui.now + 2000.0;
+                let e = self.engine.clone();
+                self.rt.spawn(async move {
+                    let _ = e.refresh_devices().await;
+                });
+            }
+            if self.ui.button(hid("paircancel", 0), RectF::new(b.x, by, b.w, 36.0), self.ui.tr(S::Cancel), None, Kind::Default, true) {
+                self.close_modal();
+            }
+            return;
+        };
+        let id = hid("pairmodalcode", 0);
+        self.st.digit_fields.insert(id);
+        let busy = self.st.wifi_busy;
+        if busy {
+            self.ui.animating = true;
+        }
+        let mut y = b.y + 6.0;
+        self.ui.text_field(id, RectF::new(b.x, y, b.w, 38.0), self.ui.tr(S::PairCode), None, M12, FieldMode::Normal);
+        if self.ui.focus.is_none() && !busy {
+            self.ui.focus = Some(id);
+        }
+        y += 38.0 + 12.0;
+        self.wifi_result_box(b, y);
+        let enabled = !busy && self.ui.field_text(id).trim().len() == 6;
+        let label = if busy { self.ui.tr(S::Connecting) } else { self.ui.tr(S::Pair) };
+        let go = self.ui.button(hid("pairmodalgo", 0), RectF::new(b.x, by, b.w, 36.0), label, None, Kind::Primary, enabled);
+        if go || (self.ui.submitted.contains(&id) && enabled) {
+            let code = self.ui.field_text(id).to_string();
+            self.pair(address, code);
+        }
+    }
+
     fn wifi_result_box(&mut self, b: RectF, y: f32) -> f32 {
         let p = self.ui.pal;
         let Some(res) = &self.st.wifi_result else { return y };
@@ -629,6 +688,7 @@ pub fn modal_size(kind: Modal, win: RectF) -> (f32, f32) {
     match kind {
         Modal::Settings => (540.0, 430.0),
         Modal::Wifi => (540.0, 476.0),
+        Modal::Pair => (440.0, 270.0),
         Modal::Console => ((win.w - 80.0).min(1040.0), (win.h - 80.0).min(664.0)),
     }
 }
@@ -638,7 +698,7 @@ impl App {
     pub fn warm_idle(&mut self) {
         self.r.warm_idle();
         let win = RectF::new(0.0, 0.0, self.r.canvas.w as f32 / self.r.scale, self.r.canvas.h as f32 / self.r.scale);
-        for kind in [Modal::Settings, Modal::Wifi, Modal::Console] {
+        for kind in [Modal::Settings, Modal::Wifi, Modal::Pair, Modal::Console] {
             let (w, h) = modal_size(kind, win);
             self.r.warm_shadow(w, h, 18.0, 36.0);
         }

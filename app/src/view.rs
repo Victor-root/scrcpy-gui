@@ -313,28 +313,24 @@ impl App {
             }
         }
 
-        let disc = self.st.devices.discovered.clone();
+        let disc = self.discovered();
         if !disc.is_empty() {
             y += 10.0;
             let t = self.ui.tr(S::OnNetwork);
             self.ui.caption(t, x + 6.0, y + 8.0);
             y += 24.0;
             for (i, s) in disc.iter().enumerate() {
-                let pairing = s.service.contains("pairing");
                 let r = RectF::new(x, y, w, 50.0);
                 self.ui.sc.stroke(r, 11.0, 1.0, p.line_strong);
-                self.ui.sc.icon(if pairing { Icon::Link } else { Icon::Wifi }, r.x + 22.0, r.cy(), 20.0, p.text3);
+                self.ui.sc.icon(Icon::Wifi, r.x + 22.0, r.cy(), 20.0, p.text3);
                 let bw = 82.0;
                 let tx = r.x + 40.0;
                 let mw = r.w - 40.0 - bw - 16.0;
-                self.ui.label_fit(Font::mono(24), &s.address, tx, r.cy() - 8.0, mw, p.text);
-                let sub = self.ui.tr(if pairing { S::WaitPair } else { S::ReadyConnect });
-                self.ui.label_fit(T11, sub, tx, r.cy() + 9.0, mw, p.text3);
+                self.ui.label_fit(T125S, s.name.trim_start_matches("adb-"), tx, r.cy() - 8.0, mw, p.text);
+                self.ui.label_fit(Font::mono(22), &s.address, tx, r.cy() + 9.0, mw, p.text3);
                 let br = RectF::new(r.right() - bw - 8.0, r.cy() - 13.0, bw, 26.0);
-                let kind = if pairing { Kind::Default } else { Kind::Primary };
-                let lab = self.ui.tr(if pairing { S::Pair } else { S::Connect });
-                if self.ui.button(hid("disc", i as u64), br, lab, None, kind, true) {
-                    self.wifi_from_discovered(&s.address, pairing);
+                if self.ui.button(hid("disc", i as u64), br, self.ui.tr(S::Connect), None, Kind::Primary, true) {
+                    self.open_pair(&s.name);
                 }
                 y += 56.0;
             }
@@ -343,18 +339,10 @@ impl App {
 
         let wr = RectF::new(x, y, w, 40.0);
         if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true) {
-            self.wifi_from_discovered("", false);
+            self.open_modal(Modal::Wifi);
         }
         let ch = 282.0;
         self.draw_keys(RectF::new(x, h - 16.0 - ch, w, ch));
-    }
-
-    fn wifi_from_discovered(&mut self, addr: &str, pairing: bool) {
-        self.open_modal(Modal::Wifi);
-        if !addr.is_empty() {
-            let id = if pairing { hid("pairaddr", 0) } else { hid("wifiaddr", 0) };
-            self.ui.set_field(id, addr);
-        }
     }
 
     fn draw_device_item(&mut self, r: RectF, d: &Device) {

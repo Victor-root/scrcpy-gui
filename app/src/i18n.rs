@@ -48,8 +48,6 @@ strings! {
     Wifi: "Wi-Fi", "Wi-Fi";
     Live: "Live", "Actif";
     Shared: "Internet shared", "Internet partagé";
-    ReadyConnect: "Ready to connect", "Prêt à se connecter";
-    WaitPair: "Waiting for pairing", "Association requise";
     Installed: "Installed", "Installé";
     Missing: "Not installed", "Non installé";
     UpToDate: "Up to date", "À jour";
@@ -165,6 +163,12 @@ strings! {
     SecConnect: "Connect to a device", "Connexion à un appareil";
     SecPair: "First time: pair the device", "Première connexion : associer l'appareil";
     PairHint: "Android 11 or later: on the device, open Wireless debugging, then Pair device with pairing code, and enter the address and code shown.", "Android 11 ou ultérieur : sur l'appareil, ouvrez Débogage sans fil, puis Associer l'appareil avec un code d'association, et saisissez l'adresse et le code affichés.";
+    PairTitle: "Pair this device", "Associer cet appareil";
+    PairNotReady: "Not ready to pair yet", "Pas encore prêt à être associé";
+    PairNotReadyBody: "This device is not on its pairing screen yet. On the device, open Wireless debugging, then Pair device with pairing code. It will appear here, ready to pair.", "Cet appareil n'est pas encore sur son écran d'association. Sur l'appareil, ouvrez Débogage sans fil, puis Associer l'appareil avec un code d'association. Il apparaîtra alors ici, prêt à être associé.";
+    PairSearching: "Looking for the pairing screen", "Recherche de l'écran d'association";
+    PairCode: "Pairing code", "Code d'association";
+    Cancel: "Cancel", "Annuler";
     Connecting: "Connecting", "Connexion en cours";
     ConnectedTo: "Connected to {a}", "Connecté à {a}";
     FailedTo: "Could not connect to {a}", "Connexion impossible à {a}";

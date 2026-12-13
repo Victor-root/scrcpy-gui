@@ -15,6 +15,7 @@ impl App {
         self.st.devices.discovered = vec![
             MdnsService { name: "adb-R58M70ZK3QX".into(), service: "_adb-tls-connect._tcp".into(), address: "192.168.1.67:37215".into() },
             MdnsService { name: "adb-R58M70ZK3QX".into(), service: "_adb-tls-pairing._tcp".into(), address: "192.168.1.67:41233".into() },
+            MdnsService { name: "adb-ZQ91KT2".into(), service: "_adb-tls-connect._tcp".into(), address: "192.168.1.73:44117".into() },
         ];
         self.st.devices.active = Some("7A2X0B4C".into());
         self.st.scrcpy.found = true;
