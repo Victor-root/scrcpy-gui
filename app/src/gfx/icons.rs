@@ -48,6 +48,14 @@ pub enum Icon {
     Keyboard,
     Expand,
     Sync,
+    Fullscreen,
+    Home,
+    Back,
+    List,
+    Power,
+    Rotate,
+    Clipboard,
+    ScreenOff,
 }
 
 pub const ALL: &[Icon] = &[
@@ -93,6 +101,14 @@ pub const ALL: &[Icon] = &[
     Icon::Keyboard,
     Icon::Expand,
     Icon::Sync,
+    Icon::Fullscreen,
+    Icon::Home,
+    Icon::Back,
+    Icon::List,
+    Icon::Power,
+    Icon::Rotate,
+    Icon::Clipboard,
+    Icon::ScreenOff,
 ];
 
 /// `p` stroked path, `f` filled path, `r` stroked rounded rect, `R` filled rounded rect,
@@ -142,6 +158,14 @@ fn spec(i: Icon) -> &'static [(char, &'static str)] {
         Keyboard => &[('r', "2.5 6 19 12 2.5"), ('p', "M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7 14h10")],
         Expand => &[('p', "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7")],
         Sync => &[('p', "M17 3l4 4-4 4M21 7H8a5 5 0 0 0-5 5M7 21l-4-4 4-4M3 17h13a5 5 0 0 0 5-5")],
+        Fullscreen => &[('p', "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4")],
+        Home => &[('p', "M4 11l8-7 8 7M6 9.5V19a1 1 0 0 0 1 1h3.5v-5.5h3V20H17a1 1 0 0 0 1-1V9.5")],
+        Back => &[('p', "M15 5l-7 7 7 7")],
+        List => &[('p', "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01")],
+        Power => &[('p', "M12 3v8M7 6.2a8 8 0 1 0 10 0")],
+        Rotate => &[('p', "M20 12a8 8 0 1 1-2.6-5.9M20 4v4.5h-4.5")],
+        Clipboard => &[('r', "5 4.5 14 16.5 2.5"), ('p', "M9 4.5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v.5")],
+        ScreenOff => &[('r', "3 4 18 12 2"), ('p', "M8 20h8M12 16v4M4 3l16 16")],
     }
 }
 

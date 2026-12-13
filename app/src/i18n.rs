@@ -100,10 +100,8 @@ strings! {
     ScShot: "Capture", "Capture";
     ScCenter: "Recenter", "Recentrer";
     ScDrag: "Move", "Glisser";
-    ShTitle: "Shortcuts", "Raccourcis";
-    ShGlobal: "Global", "Globaux";
-    ShWindow: "In the mirror window", "Dans la fenêtre du miroir";
-    Or: "or", "ou";
+    ShGlobal: "Global shortcuts", "Raccourcis globaux";
+    ShAlt: "Shortcuts (Alt +)", "Raccourcis (Alt +)";
     SkFull: "Full screen", "Plein écran";
     SkHome: "Home", "Accueil";
     SkBack: "Back", "Retour";

@@ -154,26 +154,38 @@ impl App {
         right -= 4.0;
         self.ui.sc.fill(RectF::new(right + 2.0, 16.0, 1.0, 20.0), 0.0, p.line_strong);
         right -= 12.0;
-        self.draw_update_chip(right);
+        let right = self.draw_tool_chip(right, false) - 8.0;
+        self.draw_tool_chip(right, true);
     }
 
-    fn draw_update_chip(&mut self, right: f32) {
+    /// A status chip for one tool: its state, and a click to install or update it.
+    fn draw_tool_chip(&mut self, right: f32, scrcpy: bool) -> f32 {
         let p = self.ui.pal;
         let cy = 26.0;
-        let sc = &self.st.scrcpy;
-        let (text, warn, icon, click): (String, bool, Option<Icon>, bool) = if sc.downloading {
-            (format!("{} {}%", self.ui.tr(S::Downloading), sc.pct), true, None, false)
-        } else if sc.checked && !sc.found {
-            (self.ui.tr(S::Missing).to_string(), true, None, true)
-        } else if let Some(v) = &sc.latest {
-            (self.ui.tr(S::UpdateTo).replace("{v}", v), true, Some(Icon::Zap), true)
+        let name = if scrcpy { "scrcpy" } else { "Gnirehtet" };
+        let (found, checked, down, pct) = if scrcpy {
+            let t = &self.st.scrcpy;
+            (t.found, t.checked, t.downloading, t.pct)
         } else {
-            (format!("scrcpy {}", sc.version), false, None, false)
+            let t = &self.st.gn;
+            (t.found, t.checked, t.downloading, t.pct)
+        };
+        let latest = if scrcpy { self.st.scrcpy.latest.clone() } else { None };
+        let (text, warn, icon, click): (String, bool, Option<Icon>, bool) = if down {
+            (format!("{} {} {}%", name, self.ui.tr(S::Downloading).to_lowercase(), pct), true, None, false)
+        } else if checked && !found {
+            (format!("{} \u{b7} {}", name, self.ui.tr(S::Missing)), true, None, true)
+        } else if let Some(v) = latest {
+            (self.ui.tr(S::UpdateTo).replace("{v}", &v), true, Some(Icon::Zap), true)
+        } else if scrcpy {
+            (format!("scrcpy {}", self.st.scrcpy.version), false, None, false)
+        } else {
+            (name.to_string(), false, None, false)
         };
         let tw = self.ui.width(T12S, &text);
         let w = tw + 24.0 + if icon.is_some() || !warn { 15.0 } else { 0.0 };
         let r = RectF::new(right - w, cy - 13.0, w, 26.0);
-        let id = hid("chip", 0);
+        let id = hid("chip", scrcpy as u64);
         let resp = if click { self.ui.interact(id, r) } else { Resp { hover: false, down: false, clicked: false } };
         let hv = self.ui.anim(id ^ 1, resp.hover as u8 as f32, 20.0);
         let (bg, bd, fg) = if warn {
@@ -193,8 +205,9 @@ impl App {
         }
         self.ui.label(T12S, &text, x, cy, fg);
         if resp.clicked {
-            self.download(DownloadKind::Scrcpy);
+            self.download(if scrcpy { DownloadKind::Scrcpy } else { DownloadKind::Gnirehtet });
         }
+        r.x
     }
 
     fn draw_primary_action(&mut self, r: RectF) {
@@ -332,46 +345,8 @@ impl App {
         if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true) {
             self.wifi_from_discovered("", false);
         }
-        y += 50.0;
-
-        // Tools status.
-        let tr = RectF::new(x, y, w, 82.0);
-        self.ui.sc.fill(tr, 13.0, p.surface);
-        self.ui.sc.stroke(tr, 13.0, 1.0, p.line);
-        self.draw_tool_row(RectF::new(tr.x + 10.0, tr.y + 10.0, tr.w - 20.0, 30.0), true);
-        self.draw_tool_row(RectF::new(tr.x + 10.0, tr.y + 42.0, tr.w - 20.0, 30.0), false);
-        y += 82.0 + 12.0;
-
-        let dh = (h - 12.0 - y).max(150.0);
-        self.draw_console(RectF::new(x, y, w, dh), false);
-    }
-
-    fn draw_tool_row(&mut self, r: RectF, scrcpy: bool) {
-        let p = self.ui.pal;
-        self.ui.sc.icon(if scrcpy { Icon::Cast } else { Icon::Globe }, r.x + 8.0, r.cy(), 16.0, p.text3);
-        self.ui.label(T125S, if scrcpy { "scrcpy" } else { "Gnirehtet" }, r.x + 26.0, r.cy(), p.text);
-        let (found, checked, down, pct, version) = if scrcpy {
-            let t = &self.st.scrcpy;
-            (t.found, t.checked, t.downloading, t.pct, t.version.clone())
-        } else {
-            let t = &self.st.gn;
-            (t.found, t.checked, t.downloading, t.pct, String::new())
-        };
-        if down {
-            let s = format!("{} {}%", self.ui.tr(S::Downloading), pct);
-            self.ui.label_right(T115, &s, r.right(), r.cy(), p.warn);
-        } else if checked && !found {
-            let bw = self.ui.width(T12S, self.ui.tr(S::Download)) + 44.0;
-            let br = RectF::new(r.right() - bw, r.cy() - 13.0, bw, 26.0);
-            let kind = if scrcpy { Kind::Primary } else { Kind::Default };
-            if self.ui.button(hid("dl_tool", scrcpy as u64), br, self.ui.tr(S::Download), Some(Icon::Download), kind, true) {
-                self.download(if scrcpy { DownloadKind::Scrcpy } else { DownloadKind::Gnirehtet });
-            }
-        } else if checked {
-            let s = if scrcpy { version } else { self.ui.tr(S::Installed).to_string() };
-            let w = self.ui.label_right(T115, &s, r.right(), r.cy(), p.text3);
-            self.ui.sc.circle(r.right() - w - 10.0, r.cy(), 3.0, p.good);
-        }
+        let ch = 168.0;
+        self.draw_alt_keys(RectF::new(x, h - 16.0 - ch, w, ch));
     }
 
     fn wifi_from_discovered(&mut self, addr: &str, pairing: bool) {
@@ -458,7 +433,9 @@ impl App {
         self.draw_net(span(9, 3, yb, hb));
         let yk = yb + hb + 12.0;
         let kh = (win.h - 16.0 - yk).max(150.0);
-        self.draw_keys(RectF::new(gx, yk, gw, kh));
+        let kw = 340.0;
+        self.draw_console(RectF::new(gx, yk, gw - kw - 12.0, kh), false);
+        self.draw_global_keys(RectF::new(gx + gw - kw, yk, kw, kh));
     }
 
     fn draw_head(&mut self, r: RectF) {
@@ -871,46 +848,55 @@ impl App {
         }
     }
 
-    fn draw_keys(&mut self, r: RectF) {
+    fn draw_global_keys(&mut self, r: RectF) {
         let p = self.ui.pal;
         self.ui.card(r);
-        self.ui.card_header(r, Icon::Keyboard, self.ui.tr(S::ShTitle));
+        self.ui.card_header(r, Icon::Keyboard, self.ui.tr(S::ShGlobal));
         let x = r.x + 15.0;
-        let top = r.y + 42.0;
-        let left_w = 300.0;
-        self.ui.caption(self.ui.tr(S::ShGlobal), x, top + 9.0);
         let rows = [(S::ScShot, "S"), (S::ScCenter, "C"), (S::ScDrag, "W")];
+        let step = ((r.h - 42.0 - 8.0) / 3.0).min(34.0);
         for (i, (lab, key)) in rows.iter().enumerate() {
-            let cy = top + 30.0 + i as f32 * 28.0;
+            let cy = r.y + 42.0 + step * (i as f32 + 0.5);
             self.ui.label(T125, self.ui.tr(*lab), x, cy, p.text2);
-            let widths: Vec<f32> = ["Ctrl", "Alt", "Shift", key].iter().map(|k| (self.ui.width(M11, k) + 12.0).max(22.0)).collect();
-            let total: f32 = widths.iter().sum::<f32>() + 3.0 * 4.0;
-            let mut kx = x + left_w - 22.0 - total;
-            for (k, w) in ["Ctrl", "Alt", "Shift", key].iter().zip(widths.iter()) {
+            let keys = ["Ctrl", "Alt", "Shift", key];
+            let widths: Vec<f32> = keys.iter().map(|k| (self.ui.width(M11, k) + 12.0).max(22.0)).collect();
+            let mut kx = r.right() - 15.0 - widths.iter().sum::<f32>() - 3.0 * 4.0;
+            for (k, w) in keys.iter().zip(widths.iter()) {
                 self.ui.kbd(k, kx, cy);
                 kx += w + 4.0;
             }
         }
-        let sx = x + left_w;
-        self.ui.sc.fill(RectF::new(sx, top, 1.0, r.bottom() - top - 14.0), 0.0, p.line);
-        let rx = sx + 22.0;
-        let rw = r.right() - 15.0 - rx;
-        let cap = self.ui.tr(S::ShWindow).to_uppercase();
-        let cw = self.ui.label_sp(T11S, &cap, rx, top + 9.0, p.text3, 0.77);
-        let mut kx = rx + cw + 10.0;
-        kx += self.ui.kbd("Alt", kx, top + 9.0) + 5.0;
-        kx += self.ui.label(T11, self.ui.tr(S::Or), kx, top + 9.0, p.text3) + 5.0;
-        kx += self.ui.kbd("Super", kx, top + 9.0) + 5.0;
-        self.ui.label(T11, "+", kx, top + 9.0, p.text3);
-        let keys = [("F", S::SkFull), ("H", S::SkHome), ("B", S::SkBack), ("S", S::SkRecents), ("P", S::SkPower), ("R", S::SkRotate), ("V", S::SkPaste), ("O", S::SkOff)];
-        let tw = (rw - 3.0 * 8.0) / 4.0;
-        for (i, (k, lab)) in keys.iter().enumerate() {
-            let (col, row) = (i % 4, i / 4);
-            let tr = RectF::new(rx + col as f32 * (tw + 8.0), top + 26.0 + row as f32 * 42.0, tw, 34.0);
-            self.ui.sc.fill(tr, 9.0, p.surface2);
-            self.ui.sc.stroke(tr, 9.0, 1.0, p.line);
-            let kw = self.ui.kbd(k, tr.x + 10.0, tr.cy());
-            self.ui.label_fit(T125, self.ui.tr(*lab), tr.x + 10.0 + kw + 9.0, tr.cy(), tr.w - kw - 28.0, p.text2);
+    }
+
+    /// The in-window shortcuts as icon tiles with their key underneath.
+    fn draw_alt_keys(&mut self, r: RectF) {
+        let p = self.ui.pal;
+        self.ui.card(r);
+        self.ui.sc.icon(Icon::Keyboard, r.x + 22.0, r.y + 20.0, 14.0, p.text3);
+        self.ui.caption(self.ui.tr(S::ShAlt), r.x + 36.0, r.y + 20.0);
+        self.ui.sc.fill(RectF::new(r.x, r.y + 38.0, r.w, 1.0), 0.0, p.line);
+        let keys = [
+            (Icon::Fullscreen, "F", S::SkFull),
+            (Icon::Home, "H", S::SkHome),
+            (Icon::Back, "B", S::SkBack),
+            (Icon::List, "S", S::SkRecents),
+            (Icon::Power, "P", S::SkPower),
+            (Icon::Rotate, "R", S::SkRotate),
+            (Icon::Clipboard, "V", S::SkPaste),
+            (Icon::ScreenOff, "O", S::SkOff),
+        ];
+        let tw = (r.w - 16.0) / 4.0;
+        for (i, (icon, k, lab)) in keys.iter().enumerate() {
+            let t = RectF::new(r.x + 8.0 + (i % 4) as f32 * tw, r.y + 46.0 + (i / 4) as f32 * 58.0, tw, 54.0);
+            let id = hid("altkey", i as u64);
+            let hv = self.ui.anim(id, self.ui.hover_rect(t) as u8 as f32, 20.0);
+            if hv > 0.0 {
+                self.ui.sc.fill(t, 10.0, p.surface3.alpha(hv));
+            }
+            self.ui.sc.icon(*icon, t.cx(), t.y + 17.0, 18.0, p.text2.mix(p.text, hv));
+            let kw = (self.ui.width(M11, k) + 12.0).max(22.0);
+            self.ui.kbd(k, t.cx() - kw / 2.0, t.y + 40.0);
+            self.ui.tip(id, t, self.ui.tr(*lab));
         }
     }
 
