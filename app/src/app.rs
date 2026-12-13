@@ -16,6 +16,8 @@ use std::collections::{HashMap, HashSet};
 
 pub const MIN_W: f32 = 1280.0;
 pub const MIN_H: f32 = 800.0;
+/// The bitrate in Mbps a fresh installation starts with.
+const FIRST_BITRATE: u32 = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
@@ -246,11 +248,15 @@ impl App {
         let mut ui = Ui::new(text, pal);
         ui.lang = lang;
         let devices = engine.devices();
-        let cfg = settings.config.clone();
+        let mut cfg = settings.config.clone();
+        let first_launch = !prefs_path().exists();
+        if first_launch {
+            cfg.bitrate = Some(FIRST_BITRATE);
+        }
         let st = State {
             settings,
             cfg,
-            cfg_dirty_at: None,
+            cfg_dirty_at: first_launch.then_some(0.0),
             mode,
             accent,
             lang,
