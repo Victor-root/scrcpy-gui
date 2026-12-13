@@ -130,7 +130,8 @@ pub struct State {
     pub dialog_open: bool,
     pub hotkeys: [bool; 3],
     pub dev_flash: f64,
-    pub frame_ms: f32,
+    pub build_ms: f32,
+    pub render_ms: f32,
     pub last_status: String,
     #[cfg(feature = "demo")]
     pub demo: bool,
@@ -212,6 +213,8 @@ impl App {
         let pal = Palette::new(dark, accent);
         let mut text = Text::new("Segoe UI");
         text.scale = scale;
+        text.warm(&crate::ui::ALL_FONTS);
+        text.warm(&[crate::view::F14S]);
         let mut ui = Ui::new(text, pal);
         ui.lang = lang;
         let devices = engine.devices();
@@ -249,7 +252,8 @@ impl App {
             dialog_open: false,
             hotkeys: [false; 3],
             dev_flash: 0.0,
-            frame_ms: 0.0,
+            build_ms: 0.0,
+            render_ms: 0.0,
             last_status: String::new(),
             #[cfg(feature = "demo")]
             demo: false,
@@ -574,8 +578,12 @@ impl App {
         let dt = ((now - self.last_frame) / 1000.0).clamp(0.0, 0.05) as f32;
         self.last_frame = now;
         self.build(now, dt);
+        let built = crate::win32::now_ms();
         let scene = std::mem::replace(&mut self.ui.sc, crate::scene::Scene::new(RectF::default()));
-        self.r.render(scene, &mut self.ui.text, self.bg)
+        let area = self.r.render(scene, &mut self.ui.text, self.bg);
+        self.st.build_ms = (built - now) as f32;
+        self.st.render_ms = (crate::win32::now_ms() - built) as f32;
+        area
     }
 
     fn on_msg(&mut self, m: Msg) {

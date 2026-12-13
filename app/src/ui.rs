@@ -28,6 +28,8 @@ pub const M12: Font = Font::mono(24);
 pub const M115: Font = Font::mono(23);
 pub const M11: Font = Font::mono(22);
 
+pub const ALL_FONTS: [Font; 17] = [T13, T13S, T125, T125S, T12, T12S, T115, T11, T11S, T10S, T15S, T18S, M12, M115, M11, Font::mono(25), Font::ui(27, 600)];
+
 pub fn hid(a: &str, n: u64) -> Id {
     let mut h = 0xcbf29ce484222325u64;
     for b in a.bytes() {

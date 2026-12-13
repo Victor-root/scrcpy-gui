@@ -2,6 +2,8 @@
 
 mod app;
 mod bridge;
+#[cfg(feature = "perf")]
+mod bench;
 #[cfg(feature = "demo")]
 mod demo;
 mod gfx;
@@ -32,12 +34,19 @@ fn main() {
     platform::set_icons(hwnd, platform::make_icon(&logo::icon_pixels(32), 32), platform::make_icon(&logo::icon_pixels(16), 16));
     platform::show(hwnd);
     unsafe { timeBeginPeriod(1) };
+    #[cfg(feature = "perf")]
+    if let Ok(out) = std::env::var("SCRCPYGUI_BENCH") {
+        bench::run(&mut app, hwnd, &out);
+        return;
+    }
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     let mut next_frame = 0.0f64;
     let mut last_theme_poll = 0.0f64;
     let mut dirty = true;
     let mut quit = false;
+    #[cfg(feature = "perf")]
+    let mut perf: Vec<String> = Vec::new();
     while !quit {
         unsafe {
             while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
@@ -82,7 +91,20 @@ fn main() {
             let (cw, ch) = (app.r.canvas.w, app.r.canvas.h);
             if cw > 8 && ch > 8 {
                 if let Some(a) = app.frame(now) {
+                    let t = now_ms();
                     platform::present(hwnd, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
+                    #[cfg(feature = "perf")]
+                    {
+                        perf.push(format!("{:.1},{:.2},{:.2},{:.2},{},{}\n", now, app.st.build_ms, app.st.render_ms, now_ms() - t, a.x1 - a.x0, a.y1 - a.y0));
+                        if perf.len() >= 10 {
+                            use std::io::Write;
+                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::var("SCRCPYGUI_PERF").unwrap_or_else(|_| "perf.csv".into())) {
+                                let _ = f.write_all(perf.concat().as_bytes());
+                            }
+                            perf.clear();
+                        }
+                    }
+                    let _ = t;
                 }
             }
             dirty = false;

@@ -238,6 +238,10 @@ impl Canvas {
         unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w) as usize), self.w as usize) }
     }
 
+    pub fn copy_all_from(&mut self, src: &Canvas) {
+        self.pixels_mut().copy_from_slice(src.pixels());
+    }
+
     pub fn pixels(&self) -> &[u32] {
         unsafe { std::slice::from_raw_parts(self.px, (self.w * self.h) as usize) }
     }
@@ -392,6 +396,42 @@ impl Canvas {
         }
     }
 
+    /// The coverage of a shadow around a `w` by `h` shape, on a canvas `blur` larger on every side.
+    /// Computed on a coarse grid and scaled up: a shadow is smooth, so nobody can tell.
+    pub fn shadow_mask(w: i32, h: i32, radius: f32, blur: f32) -> Mask {
+        let b = blur.ceil() as i32;
+        let (mw, mh) = (w + 2 * b, h + 2 * b);
+        let g = 4;
+        let (gw, gh) = (mw / g + 2, mh / g + 2);
+        let rad = radius.min(w as f32 / 2.0).min(h as f32 / 2.0);
+        let (cx, cy, hx, hy) = (mw as f32 / 2.0, mh as f32 / 2.0, w as f32 / 2.0, h as f32 / 2.0);
+        let mut grid = vec![0f32; (gw * gh) as usize];
+        for y in 0..gh {
+            for x in 0..gw {
+                let d = rrect_sd((x * g) as f32, (y * g) as f32, cx, cy, hx, hy, rad);
+                let t = ((d + blur * 0.15) / blur).clamp(0.0, 1.0);
+                let f = 1.0 - t * t * (3.0 - 2.0 * t);
+                grid[(y * gw + x) as usize] = f * f * 255.0;
+            }
+        }
+        let mut data = vec![0u8; (mw * mh) as usize];
+        for y in 0..mh {
+            let fy = (y as f32 + 0.5) / g as f32 - 0.5;
+            let y0 = fy.floor().max(0.0) as i32;
+            let wy = (fy - y0 as f32).clamp(0.0, 1.0);
+            for x in 0..mw {
+                let fx = (x as f32 + 0.5) / g as f32 - 0.5;
+                let x0 = fx.floor().max(0.0) as i32;
+                let wx = (fx - x0 as f32).clamp(0.0, 1.0);
+                let at = |xx: i32, yy: i32| grid[(yy.min(gh - 1) * gw + xx.min(gw - 1)) as usize];
+                let top = at(x0, y0) * (1.0 - wx) + at(x0 + 1, y0) * wx;
+                let bot = at(x0, y0 + 1) * (1.0 - wx) + at(x0 + 1, y0 + 1) * wx;
+                data[(y * mw + x) as usize] = (top * (1.0 - wy) + bot * wy) as u8;
+            }
+        }
+        Mask { w: mw, h: mh, data }
+    }
+
     pub fn draw_mask(&mut self, m: &Mask, x: i32, y: i32, c: Color) {
         let clip = self.clip;
         let (x0, y0) = (x.max(clip.x0), y.max(clip.y0));
@@ -441,66 +481,156 @@ impl Canvas {
         }
     }
 
-    /// A blurred, half-size copy of the whole canvas, for the backdrop behind a window.
-    pub fn blurred_half(&self, radius: i32) -> Canvas {
-        let (w, h) = ((self.w / 2).max(1), (self.h / 2).max(1));
+    /// A blurred picture of the whole canvas, kept at a quarter of the size.
+    pub fn blur_snapshot(&self, radius: i32) -> Blur {
+        let f = 4;
+        let (w, h) = ((self.w / f).max(2), (self.h / f).max(2));
         let mut small = vec![[0u32; 3]; (w * h) as usize];
         let src = self.pixels();
         for y in 0..h {
             for x in 0..w {
                 let mut acc = [0u32; 3];
-                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    let (sx, sy) = ((x * 2 + dx).min(self.w - 1), (y * 2 + dy).min(self.h - 1));
-                    let p = src[(sy * self.w + sx) as usize];
-                    acc[0] += (p >> 16) & 255;
-                    acc[1] += (p >> 8) & 255;
-                    acc[2] += p & 255;
+                for dy in 0..f {
+                    let sy = (y * f + dy).min(self.h - 1);
+                    let row = &src[(sy * self.w) as usize..((sy + 1) * self.w) as usize];
+                    for dx in 0..f {
+                        let p = row[(x * f + dx).min(self.w - 1) as usize];
+                        acc[0] += (p >> 16) & 255;
+                        acc[1] += (p >> 8) & 255;
+                        acc[2] += p & 255;
+                    }
                 }
-                small[(y * w + x) as usize] = [acc[0] / 4, acc[1] / 4, acc[2] / 4];
+                let n = (f * f) as u32;
+                small[(y * w + x) as usize] = [acc[0] / n, acc[1] / n, acc[2] / n];
             }
         }
         for _ in 0..2 {
             box_pass(&mut small, w, h, radius, true);
             box_pass(&mut small, w, h, radius, false);
         }
-        let mut out = Canvas::new(w, h);
-        for (o, p) in out.pixels_mut().iter_mut().zip(small.iter()) {
-            *o = 0xFF00_0000 | p[0] << 16 | p[1] << 8 | p[2];
-        }
-        out
+        let xs = (0..self.w)
+            .map(|x| {
+                let fx = ((x as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+                let x0 = fx as usize;
+                (x0, (x0 + 1).min((w - 1) as usize), ((fx - x0 as f32) * 256.0) as u32)
+            })
+            .collect();
+        Blur { w, h, f, small, xs }
     }
 
-    /// Draws `small` (a half-size image) scaled up to cover the clip region, bilinearly.
-    pub fn draw_half_scaled(&mut self, small: &Canvas, t: f32) {
+    /// Sets the clip region to `a` mixed towards `b` by `t`; both are the same size as this canvas.
+    pub fn lerp_from(&mut self, a: &Canvas, b: &Canvas, t: f32) {
+        let clip = self.clip;
+        let k = (t.clamp(0.0, 1.0) * 256.0) as u32;
+        if clip.is_empty() {
+            return;
+        }
+        let ik = 256 - k;
+        for y in clip.y0..clip.y1 {
+            let o = (y * self.w) as usize;
+            let (ra, rb) = (&a.pixels()[o + clip.x0 as usize..o + clip.x1 as usize], &b.pixels()[o + clip.x0 as usize..o + clip.x1 as usize]);
+            let row = &mut self.row(y)[clip.x0 as usize..clip.x1 as usize];
+            for ((d, &pa), &pb) in row.iter_mut().zip(ra).zip(rb) {
+                let rg = (((pa & 0x00FF00FF) * ik + (pb & 0x00FF00FF) * k) >> 8) & 0x00FF00FF;
+                let gg = (((pa & 0x0000FF00) * ik + (pb & 0x0000FF00) * k) >> 8) & 0x0000FF00;
+                *d = 0xFF00_0000 | rg | gg;
+            }
+        }
+    }
+
+    /// The picture blurred, scaled back to full size and darkened by `dim`.
+    pub fn blurred_dimmed_into(&self, out: &mut Canvas, radius: i32, dim: Color) {
+        let f = 8;
+        let (w, h) = ((self.w / f).max(2), (self.h / f).max(2));
+        let mut small = vec![[0u32; 3]; (w * h) as usize];
+        let src = self.pixels();
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = [0u32; 3];
+                for dy in 0..4 {
+                    let sy = (y * f + dy * 2).min(self.h - 1);
+                    let row = &src[(sy * self.w) as usize..((sy + 1) * self.w) as usize];
+                    for dx in 0..4 {
+                        let p = row[(x * f + dx * 2).min(self.w - 1) as usize];
+                        acc[0] += (p >> 16) & 255;
+                        acc[1] += (p >> 8) & 255;
+                        acc[2] += p & 255;
+                    }
+                }
+                small[(y * w + x) as usize] = [acc[0] / 16, acc[1] / 16, acc[2] / 16];
+            }
+        }
+        for _ in 0..2 {
+            box_pass(&mut small, w, h, radius, true);
+            box_pass(&mut small, w, h, radius, false);
+        }
+        // Darken the small picture once, so the scale-up has nothing left to do.
+        let da = dim.a as u32;
+        for p in small.iter_mut() {
+            p[0] = (p[0] * (255 - da) + dim.r as u32 * da) / 255;
+            p[1] = (p[1] * (255 - da) + dim.g as u32 * da) / 255;
+            p[2] = (p[2] * (255 - da) + dim.b as u32 * da) / 255;
+        }
+        let xs: Vec<(usize, usize, u32)> = (0..self.w)
+            .map(|x| {
+                let fx = ((x as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+                let x0 = fx as usize;
+                (x0, (x0 + 1).min((w - 1) as usize), ((fx - x0 as f32) * 256.0) as u32)
+            })
+            .collect();
+        // Each small row, stretched across the full width once.
+        let wide: Vec<Vec<u32>> = (0..h as usize)
+            .map(|y| {
+                let r = &small[y * w as usize..(y + 1) * w as usize];
+                xs.iter()
+                    .map(|&(x0, x1, wx)| {
+                        let c = |k: usize| (r[x0][k] * (256 - wx) + r[x1][k] * wx) >> 8;
+                        c(0) << 16 | c(1) << 8 | c(2)
+                    })
+                    .collect()
+            })
+            .collect();
+        for y in 0..self.h {
+            let fy = ((y as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+            let y0 = fy as usize;
+            let y1 = (y0 + 1).min((h - 1) as usize);
+            let wy = ((fy - y0 as f32) * 256.0) as u32;
+            let (a, b) = (&wide[y0], &wide[y1]);
+            let row = out.row(y);
+            for ((d, &pa), &pb) in row.iter_mut().zip(a.iter()).zip(b.iter()) {
+                let rb = (((pa & 0x00FF00FF) * (256 - wy) + (pb & 0x00FF00FF) * wy) >> 8) & 0x00FF00FF;
+                let g = (((pa & 0x0000FF00) * (256 - wy) + (pb & 0x0000FF00) * wy) >> 8) & 0x0000FF00;
+                *d = 0xFF00_0000 | rb | g;
+            }
+        }
+    }
+
+    /// Mixes the blurred picture over the clip region, `t` of it.
+    pub fn mix_blur(&mut self, b: &Blur, t: f32) {
         let clip = self.clip;
         let a = (t.clamp(0.0, 1.0) * 256.0) as u32;
         if a == 0 || clip.is_empty() {
             return;
         }
-        let sp = small.pixels();
+        let ia = 256 - a;
         for y in clip.y0..clip.y1 {
-            let fy = ((y as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (small.h - 1) as f32);
-            let y0 = fy as i32;
-            let y1 = (y0 + 1).min(small.h - 1);
+            let fy = ((y as f32 + 0.5) / b.f as f32 - 0.5).clamp(0.0, (b.h - 1) as f32);
+            let y0 = fy as usize;
+            let y1 = (y0 + 1).min((b.h - 1) as usize);
             let wy = ((fy - y0 as f32) * 256.0) as u32;
+            let (r0, r1) = (&b.small[y0 * b.w as usize..(y0 + 1) * b.w as usize], &b.small[y1 * b.w as usize..(y1 + 1) * b.w as usize]);
             let row = self.row(y);
             for x in clip.x0..clip.x1 {
-                let fx = ((x as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (small.w - 1) as f32);
-                let x0 = fx as i32;
-                let x1 = (x0 + 1).min(small.w - 1);
-                let wx = ((fx - x0 as f32) * 256.0) as u32;
-                let p = |xx: i32, yy: i32| sp[(yy * small.w + xx) as usize];
-                let (p00, p10, p01, p11) = (p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1));
-                let ch = |sh: u32| {
-                    let g = |q: u32| (q >> sh) & 255;
-                    let top = g(p00) * (256 - wx) + g(p10) * wx;
-                    let bot = g(p01) * (256 - wx) + g(p11) * wx;
-                    (top * (256 - wy) + bot * wy) >> 16
-                };
-                let (sr, sg, sb) = (ch(16), ch(8), ch(0));
+                let (x0, x1, wx) = b.xs[x as usize];
                 let d = row[x as usize];
-                let mixc = |s: u32, sh: u32| (((d >> sh) & 255) * (256 - a) + s * a) >> 8;
-                row[x as usize] = 0xFF00_0000 | mixc(sr, 16) << 16 | mixc(sg, 8) << 8 | mixc(sb, 0);
+                let mut px = 0xFF00_0000u32;
+                for (k, sh) in [16u32, 8, 0].iter().enumerate() {
+                    let top = r0[x0][k] * (256 - wx) + r0[x1][k] * wx;
+                    let bot = r1[x0][k] * (256 - wx) + r1[x1][k] * wx;
+                    let blur = ((top * (256 - wy) + bot * wy) >> 16) & 255;
+                    px |= ((((d >> sh) & 255) * ia + blur * a) >> 8) << sh;
+                }
+                row[x as usize] = px;
             }
         }
     }
@@ -511,6 +641,14 @@ impl Canvas {
             self.span(y, clip.x0, clip.x1, c);
         }
     }
+}
+
+pub struct Blur {
+    w: i32,
+    h: i32,
+    f: i32,
+    small: Vec<[u32; 3]>,
+    xs: Vec<(usize, usize, u32)>,
 }
 
 fn box_pass(buf: &mut [[u32; 3]], w: i32, h: i32, radius: i32, horizontal: bool) {

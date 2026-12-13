@@ -130,6 +130,16 @@ impl Text {
         g
     }
 
+    /// Rasterises the usual characters up front, so that no frame pays for it later.
+    pub fn warm(&mut self, fonts: &[Font]) {
+        let chars: Vec<char> = (0x20u8..0x7f).map(|b| b as char).chain("éèêëàâäçôöûùüïîÉÈÊÀÂÇÔÙÛÎ…·°×—’«»".chars()).collect();
+        for &f in fonts {
+            for &c in &chars {
+                self.glyph(f, c);
+            }
+        }
+    }
+
     /// Width in logical pixels.
     pub fn width(&mut self, f: Font, s: &str, spacing: f32) -> f32 {
         let mut w = 0.0;

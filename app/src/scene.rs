@@ -15,7 +15,7 @@ pub enum Cmd {
     Icon { icon: Icon, x: f32, y: f32, size: f32, c: Color, rot: u8 },
     Clip(RectF),
     Unclip,
-    Backdrop { t: f32 },
+    Backdrop { t: f32, dim: Color },
 }
 
 pub struct Item {
@@ -93,9 +93,10 @@ impl Cmd {
                 hr(&mut h, r);
             }
             Cmd::Unclip => mix(&mut h, 7),
-            Cmd::Backdrop { t } => {
+            Cmd::Backdrop { t, dim } => {
                 mix(&mut h, 8);
                 hf(&mut h, *t);
+                hc(&mut h, *dim);
             }
         }
         h
@@ -187,9 +188,9 @@ impl Scene {
         self.items.push(Item { cmd: Cmd::Unclip, bounds: RectF::default(), hash: Cmd::Unclip.hash(&RectF::default()) });
     }
 
-    pub fn backdrop(&mut self, t: f32) {
+    pub fn backdrop(&mut self, t: f32, dim: Color) {
         let w = self.window;
-        self.push(Cmd::Backdrop { t }, w);
+        self.push(Cmd::Backdrop { t, dim }, w);
     }
 
     pub fn current_clip(&self) -> RectF {
@@ -232,13 +233,17 @@ pub struct Renderer {
     pub icons: IconCache,
     pub scale: f32,
     prev: Vec<Item>,
-    blurred: Option<Canvas>,
+    snap: Option<(Canvas, Canvas)>,
+    snap_valid: bool,
+    shadows: HashMap<(i32, i32, i32, i32), crate::gfx::Mask>,
     had_backdrop: bool,
 }
 
 impl Renderer {
     pub fn new(canvas: Canvas, scale: f32) -> Renderer {
-        Renderer { canvas, icons: IconCache::new(), scale, prev: Vec::new(), blurred: None, had_backdrop: false }
+        let (w, h) = (canvas.w, canvas.h);
+        Renderer {
+            snap: Some((Canvas::new(w, h), Canvas::new(w, h))), canvas, icons: IconCache::new(), scale, prev: Vec::new(), snap_valid: false, shadows: HashMap::new(), had_backdrop: false }
     }
 
     pub fn force_full(&mut self) {
@@ -246,11 +251,12 @@ impl Renderer {
     }
 
     pub fn reset(&mut self, canvas: Canvas, scale: f32) {
-        self.canvas = canvas;
         self.scale = scale;
         self.prev.clear();
-        self.blurred = None;
+        self.snap = Some((Canvas::new(canvas.w, canvas.h), Canvas::new(canvas.w, canvas.h)));
+        self.snap_valid = false;
         self.had_backdrop = false;
+        self.canvas = canvas;
     }
 
     /// Repaints what changed since the last frame; returns the pixel region to present.
@@ -259,11 +265,11 @@ impl Renderer {
         let has_bd = scene.has_backdrop();
         let mut dirty = if full { Some(scene.window) } else { changed(&self.prev, &scene.items) };
         if has_bd && !self.had_backdrop {
-            self.blurred = None;
+            self.snap_valid = false;
             dirty = Some(scene.window);
         }
         if !has_bd {
-            self.blurred = None;
+            self.snap_valid = false;
         }
         self.had_backdrop = has_bd;
         let dirty = dirty?;
@@ -281,9 +287,12 @@ impl Renderer {
         let s = self.scale;
         let mut stack: Vec<IRect> = vec![area];
         self.canvas.set_clip(area);
-        self.canvas.fill_rect_clip(bg);
+        let start = if self.snap_valid { scene.items.iter().position(|i| matches!(i.cmd, Cmd::Backdrop { .. })).unwrap_or(0) } else { 0 };
+        if start == 0 {
+            self.canvas.fill_rect_clip(bg);
+        }
         let area_f = RectF::new(area.x0 as f32 / s, area.y0 as f32 / s, (area.x1 - area.x0) as f32 / s, (area.y1 - area.y0) as f32 / s);
-        for it in &scene.items {
+        for it in &scene.items[start..] {
             match &it.cmd {
                 Cmd::Clip(r) => {
                     let ir = IRect::from_rect(r, s);
@@ -307,22 +316,36 @@ impl Renderer {
             match &it.cmd {
                 Cmd::Fill { r, rad, c } => self.canvas.fill_rrect(scaled(r, s), rad * s, *c),
                 Cmd::Stroke { r, rad, w, c } => self.canvas.stroke_rrect(scaled(r, s), rad * s, w * s, *c),
-                Cmd::Shadow { r, rad, blur, c } => self.canvas.shadow(scaled(r, s), rad * s, blur * s, *c),
+                Cmd::Shadow { r, rad, blur, c } => {
+                    let (sr, sb) = (scaled(r, s), (blur * s).ceil());
+                    let (w, h) = (sr.w.round() as i32, sr.h.round() as i32);
+                    let key = (w, h, (rad * s).round() as i32, sb as i32);
+                    let mask = self.shadows.entry(key).or_insert_with(|| Canvas::shadow_mask(w, h, rad * s, sb));
+                    self.canvas.draw_mask(mask, sr.x.round() as i32 - sb as i32, sr.y.round() as i32 - sb as i32, *c);
+                }
                 Cmd::Text { x, y, s: txt, f, c, sp } => text.draw(&mut self.canvas, *f, txt, x * s, y * s, *c, *sp),
                 Cmd::Icon { icon, x, y, size, c, rot } => {
                     let px = (size * s).round() as i32;
                     let m = self.icons.get(*icon, px, *rot);
                     self.canvas.draw_mask(m, (x * s).round() as i32, (y * s).round() as i32, *c);
                 }
-                Cmd::Backdrop { t } => {
-                    if self.blurred.is_none() {
+                Cmd::Backdrop { t, dim } => {
+                    if !self.snap_valid {
                         let saved = self.canvas.clip();
                         self.canvas.set_clip(IRect { x0: 0, y0: 0, x1: self.canvas.w, y1: self.canvas.h });
-                        self.blurred = Some(self.canvas.blurred_half((4.0 * s).round().max(2.0) as i32));
+                        let (w, h) = (self.canvas.w, self.canvas.h);
+                        if !self.snap.as_ref().is_some_and(|(a, _)| a.w == w && a.h == h) {
+                            self.snap = Some((Canvas::new(w, h), Canvas::new(w, h)));
+                        }
+                        if let Some((sharp, dark)) = &mut self.snap {
+                            sharp.copy_all_from(&self.canvas);
+                            self.canvas.blurred_dimmed_into(dark, 1, *dim);
+                        }
+                        self.snap_valid = true;
                         self.canvas.set_clip(saved);
                     }
-                    if let Some(b) = &self.blurred {
-                        self.canvas.draw_half_scaled(b, *t);
+                    if let Some((sharp, dark)) = &self.snap {
+                        self.canvas.lerp_from(sharp, dark, *t);
                     }
                 }
                 Cmd::Clip(_) | Cmd::Unclip => {}
