@@ -49,7 +49,7 @@ strings! {
     Live: "Live", "Actif";
     Shared: "Internet shared", "Internet partagé";
     ReadyConnect: "Ready to connect", "Prêt à se connecter";
-    WaitPair: "Waiting for pairing", "En attente d'association";
+    WaitPair: "Waiting for pairing", "Association requise";
     Installed: "Installed", "Installé";
     Missing: "Not installed", "Non installé";
     UpToDate: "Up to date", "À jour";
