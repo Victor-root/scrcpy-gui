@@ -56,6 +56,30 @@ impl FieldState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lead {
+    None,
+    Dot,
+    Icon(Icon),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FieldMode {
+    Normal,
+    Disabled,
+    Bare,
+}
+
+impl FieldMode {
+    pub fn enabled(on: bool) -> FieldMode {
+        if on {
+            FieldMode::Normal
+        } else {
+            FieldMode::Disabled
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Primary,
     Default,
@@ -97,9 +121,7 @@ pub struct Ui {
     tip_cur: Option<Id>,
     pub next_wake: Option<f64>,
     focus_since: f64,
-    pub force_anim: bool,
     drag_field: bool,
-    pub text_focused_this_frame: bool,
     pub window_focused: bool,
 }
 
@@ -134,9 +156,7 @@ impl Ui {
             tip_cur: None,
             next_wake: None,
             focus_since: 0.0,
-            force_anim: false,
             drag_field: false,
-            text_focused_this_frame: false,
             window_focused: true,
         }
     }
@@ -235,19 +255,19 @@ impl Ui {
     // Text helpers.
 
     pub fn label(&mut self, f: Font, s: &str, x: f32, cy: f32, c: Color) -> f32 {
-        self.sc.text(&mut self.text, f, s, x, cy, c, 0.0)
+        self.sc.text(&mut self.text, f, s, (x, cy), c, 0.0)
     }
 
     pub fn label_sp(&mut self, f: Font, s: &str, x: f32, cy: f32, c: Color, sp: f32) -> f32 {
-        self.sc.text(&mut self.text, f, s, x, cy, c, sp)
+        self.sc.text(&mut self.text, f, s, (x, cy), c, sp)
     }
 
     pub fn label_right(&mut self, f: Font, s: &str, right: f32, cy: f32, c: Color) -> f32 {
-        self.sc.text_right(&mut self.text, f, s, right, cy, c, 0.0)
+        self.sc.text_right(&mut self.text, f, s, (right, cy), c, 0.0)
     }
 
     pub fn label_center(&mut self, f: Font, s: &str, cx: f32, cy: f32, c: Color) -> f32 {
-        self.sc.text_center(&mut self.text, f, s, cx, cy, c, 0.0)
+        self.sc.text_center(&mut self.text, f, s, (cx, cy), c, 0.0)
     }
 
     pub fn label_fit(&mut self, f: Font, s: &str, x: f32, cy: f32, max: f32, c: Color) {
@@ -273,11 +293,6 @@ impl Ui {
         self.label(T13S, title, r.x + 15.0 + 25.0, r.y + 21.0, p.text);
     }
 
-    pub fn hr(&mut self, x: f32, y: f32, w: f32) {
-        let c = self.pal.line;
-        self.sc.fill(RectF::new(x, y, w, 1.0), 0.0, c);
-    }
-
     pub fn caption(&mut self, s: &str, x: f32, cy: f32) -> f32 {
         let c = self.pal.text3;
         self.label_sp(T11S, &s.to_uppercase(), x, cy, c, 0.77)
@@ -293,28 +308,37 @@ impl Ui {
         w
     }
 
-    pub fn pill(&mut self, s: &str, icon: Option<Icon>, x: f32, cy: f32, fg: Color, bg: Color, dot: bool) -> f32 {
+    pub fn pill(&mut self, s: &str, lead: Lead, pos: (f32, f32), fg: Color, bg: Color) -> f32 {
+        let (x, cy) = pos;
         let tw = self.width(T11S, s);
-        let iw = if icon.is_some() { 17.0 } else { 0.0 } + if dot { 11.0 } else { 0.0 };
+        let iw = match lead {
+            Lead::None => 0.0,
+            Lead::Dot => 11.0,
+            Lead::Icon(_) => 17.0,
+        };
         let w = tw + iw + 16.0;
         self.sc.fill(RectF::new(x, cy - 10.0, w, 20.0), 10.0, bg);
-        let mut tx = x + 8.0;
-        if dot {
-            self.sc.circle(tx + 3.0, cy, 3.0, fg);
-            tx += 11.0;
+        let tx = x + 8.0;
+        match lead {
+            Lead::Dot => self.sc.circle(tx + 3.0, cy, 3.0, fg),
+            Lead::Icon(i) => self.sc.icon(i, tx + 6.0, cy, 12.0, fg),
+            Lead::None => {}
         }
-        if let Some(i) = icon {
-            self.sc.icon(i, tx + 6.0, cy, 12.0, fg);
-            tx += 17.0;
-        }
-        self.label(T11S, s, tx, cy, fg);
+        self.label(T11S, s, tx + iw, cy, fg);
         w
     }
 
     // Buttons.
 
-    pub fn button(&mut self, id: Id, r: RectF, label: &str, icon: Option<Icon>, kind: Kind, enabled: bool, font: Font) -> bool {
+    pub fn button(&mut self, id: Id, r: RectF, label: &str, icon: Option<Icon>, kind: Kind, enabled: bool) -> bool {
         let p = self.pal;
+        let font = if r.h >= 36.0 {
+            Font::ui(27, 600)
+        } else if r.h >= 32.0 {
+            T125S
+        } else {
+            T12S
+        };
         let resp = if enabled { self.interact(id, r) } else { Resp { hover: false, down: false, clicked: false } };
         let h = self.anim(id ^ 1, (resp.hover && enabled) as u8 as f32, 20.0);
         let press = self.anim(id ^ 2, resp.down as u8 as f32, 30.0);
@@ -345,8 +369,9 @@ impl Ui {
         resp.clicked && enabled
     }
 
-    pub fn icon_button(&mut self, id: Id, r: RectF, icon: Icon, size: f32, enabled: bool, active: bool, tip: &str) -> bool {
+    pub fn icon_button(&mut self, id: Id, r: RectF, icon: Icon, enabled: bool, active: bool, tip: &str) -> bool {
         let p = self.pal;
+        let size = if r.w >= 34.0 { 20.0 } else { 18.0 };
         let resp = self.interact(id, r);
         let h = self.anim(id ^ 1, (resp.hover && enabled) as u8 as f32, 20.0);
         let fg = if !enabled {
@@ -522,11 +547,6 @@ impl Ui {
         }
     }
 
-    pub fn focus_field(&mut self, id: Id) {
-        self.focus = Some(id);
-        self.focus_since = self.now;
-    }
-
     fn caret_at(&mut self, font: Font, text: &str, x: f32) -> usize {
         let mut w = 0.0;
         for (i, ch) in text.chars().enumerate() {
@@ -540,8 +560,9 @@ impl Ui {
     }
 
     /// A single-line field. Returns true when the text changed this frame.
-    pub fn text_field(&mut self, id: Id, r: RectF, placeholder: &str, icon: Option<Icon>, font: Font, enabled: bool, bare: bool) -> bool {
+    pub fn text_field(&mut self, id: Id, r: RectF, placeholder: &str, icon: Option<Icon>, font: Font, mode: FieldMode) -> bool {
         let p = self.pal;
+        let (enabled, bare) = (mode != FieldMode::Disabled, mode == FieldMode::Bare);
         let hover = enabled && self.hover_rect(r);
         if hover {
             self.cursor = 2;
@@ -767,5 +788,68 @@ impl Ui {
         self.sc.shadow(tr.offset(0.0, 2.0), 8.0, 8.0, p.shadow.alpha(0.35));
         self.sc.fill(tr, 8.0, p.tooltip_bg);
         self.label(T12, &text, x + 10.0, tr.cy(), p.tooltip_fg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Palette;
+
+    fn ui() -> Ui {
+        Ui::new(Text::new("Segoe UI"), Palette::new(false, Color::rgb(0x2196F3)))
+    }
+
+    #[test]
+    fn typing_inserts_at_the_caret_and_backspace_removes() {
+        let mut u = ui();
+        let id = hid("f", 1);
+        u.set_field(id, "ab");
+        u.focus = Some(id);
+        let none = HashSet::new();
+        u.on_char('c', &none);
+        assert_eq!(u.field_text(id), "abc");
+        u.on_key(VK_BACK, false, false, &none);
+        u.on_key(VK_BACK, false, false, &none);
+        assert_eq!(u.field_text(id), "a");
+    }
+
+    #[test]
+    fn shift_arrows_select_and_typing_replaces_the_selection() {
+        let mut u = ui();
+        let id = hid("f", 2);
+        u.set_field(id, "hello");
+        u.focus = Some(id);
+        let none = HashSet::new();
+        u.on_key(VK_LEFT, false, true, &none);
+        u.on_key(VK_LEFT, false, true, &none);
+        u.on_char('X', &none);
+        assert_eq!(u.field_text(id), "helX");
+    }
+
+    #[test]
+    fn digit_fields_refuse_letters() {
+        let mut u = ui();
+        let id = hid("f", 3);
+        u.set_field(id, "");
+        u.focus = Some(id);
+        let mut digits = HashSet::new();
+        digits.insert(id);
+        u.on_char('a', &digits);
+        u.on_char('7', &digits);
+        assert_eq!(u.field_text(id), "7");
+    }
+
+    #[test]
+    fn multibyte_text_is_edited_by_character() {
+        let mut u = ui();
+        let id = hid("f", 4);
+        u.set_field(id, "é");
+        u.focus = Some(id);
+        let none = HashSet::new();
+        u.on_char('à', &none);
+        u.on_key(VK_LEFT, false, false, &none);
+        u.on_key(VK_DELETE, false, false, &none);
+        assert_eq!(u.field_text(id), "é");
     }
 }

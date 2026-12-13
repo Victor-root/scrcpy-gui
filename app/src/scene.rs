@@ -153,7 +153,8 @@ impl Scene {
     }
 
     /// Draws `s` with its left edge at `x` and its text line centred on `cy`.
-    pub fn text(&mut self, t: &mut Text, f: Font, s: &str, x: f32, cy: f32, c: Color, sp: f32) -> f32 {
+    pub fn text(&mut self, t: &mut Text, f: Font, s: &str, pos: (f32, f32), c: Color, sp: f32) -> f32 {
+        let (x, cy) = pos;
         let w = t.width(f, s, sp);
         let asc = t.ascent(f);
         let lh = t.line_height(f);
@@ -162,15 +163,15 @@ impl Scene {
         w
     }
 
-    pub fn text_right(&mut self, t: &mut Text, f: Font, s: &str, right: f32, cy: f32, c: Color, sp: f32) -> f32 {
+    pub fn text_right(&mut self, t: &mut Text, f: Font, s: &str, pos: (f32, f32), c: Color, sp: f32) -> f32 {
         let w = t.width(f, s, sp);
-        self.text(t, f, s, right - w, cy, c, sp);
+        self.text(t, f, s, (pos.0 - w, pos.1), c, sp);
         w
     }
 
-    pub fn text_center(&mut self, t: &mut Text, f: Font, s: &str, cx: f32, cy: f32, c: Color, sp: f32) -> f32 {
+    pub fn text_center(&mut self, t: &mut Text, f: Font, s: &str, pos: (f32, f32), c: Color, sp: f32) -> f32 {
         let w = t.width(f, s, sp);
-        self.text(t, f, s, cx - w / 2.0, cy, c, sp);
+        self.text(t, f, s, (pos.0 - w / 2.0, pos.1), c, sp);
         w
     }
 
@@ -323,7 +324,7 @@ impl Renderer {
                     let mask = self.shadows.entry(key).or_insert_with(|| Canvas::shadow_mask(w, h, rad * s, sb));
                     self.canvas.draw_mask(mask, sr.x.round() as i32 - sb as i32, sr.y.round() as i32 - sb as i32, *c);
                 }
-                Cmd::Text { x, y, s: txt, f, c, sp } => text.draw(&mut self.canvas, *f, txt, x * s, y * s, *c, *sp),
+                Cmd::Text { x, y, s: txt, f, c, sp } => text.draw(&mut self.canvas, *f, txt, (x * s, y * s), *c, *sp),
                 Cmd::Icon { icon, x, y, size, c, rot } => {
                     let px = (size * s).round() as i32;
                     let m = self.icons.get(*icon, px, *rot);
@@ -356,4 +357,36 @@ impl Renderer {
 
 fn scaled(r: &RectF, s: f32) -> RectF {
     RectF::new(r.x * s, r.y * s, r.w * s, r.h * s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(second: u32) -> Scene {
+        let mut s = Scene::new(RectF::new(0.0, 0.0, 100.0, 100.0));
+        s.fill(RectF::new(10.0, 10.0, 20.0, 20.0), 4.0, Color::rgb(0x112233));
+        s.fill(RectF::new(60.0, 60.0, 20.0, 20.0), 4.0, Color::rgb(second));
+        s
+    }
+
+    #[test]
+    fn identical_frames_repaint_nothing() {
+        assert!(changed(&scene(1).items, &scene(1).items).is_none());
+    }
+
+    #[test]
+    fn only_the_changed_item_is_repainted() {
+        let d = changed(&scene(1).items, &scene(2).items).expect("a change");
+        assert!(d.x >= 58.0 && d.right() <= 82.0 && d.y >= 58.0 && d.bottom() <= 82.0, "{:?}", d);
+    }
+
+    #[test]
+    fn an_added_item_dirties_its_own_area() {
+        let a = scene(1);
+        let mut b = scene(1);
+        b.fill(RectF::new(0.0, 0.0, 5.0, 5.0), 0.0, Color::rgb(0xffffff));
+        let d = changed(&a.items, &b.items).unwrap();
+        assert!(d.right() <= 7.0 && d.bottom() <= 7.0);
+    }
 }

@@ -132,7 +132,7 @@ impl Text {
 
     /// Rasterises the usual characters up front, so that no frame pays for it later.
     pub fn warm(&mut self, fonts: &[Font]) {
-        let chars: Vec<char> = (0x20u8..0x7f).map(|b| b as char).chain("éèêëàâäçôöûùüïîÉÈÊÀÂÇÔÙÛÎ…·°×—’«»".chars()).collect();
+        let chars: Vec<char> = (0x20u8..0x7f).map(|b| b as char).chain("éèêëàâäçôöûùüïîÉÈÊÀÂÇÔÙÛÎ…·°×’«»".chars()).collect();
         for &f in fonts {
             for &c in &chars {
                 self.glyph(f, c);
@@ -150,7 +150,8 @@ impl Text {
     }
 
     /// Draws with the baseline at `y` and the left edge at `x`, in canvas pixels.
-    pub fn draw(&mut self, cv: &mut Canvas, f: Font, s: &str, x: f32, y: f32, c: Color, spacing: f32) {
+    pub fn draw(&mut self, cv: &mut Canvas, f: Font, s: &str, pos: (f32, f32), c: Color, spacing: f32) {
+        let (x, y) = pos;
         let mut pen = x.round();
         let by = y.round() as i32;
         for ch in s.chars() {

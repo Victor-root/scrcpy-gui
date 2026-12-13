@@ -115,7 +115,7 @@ impl App {
         // Right group, laid out from the edge.
         let mut right = w - 14.0;
         let gear = RectF::new(right - 34.0, 9.0, 34.0, 34.0);
-        if self.ui.icon_button(hid("gear", 0), gear, Icon::Gear, 20.0, true, false, self.ui.tr(S::Settings)) {
+        if self.ui.icon_button(hid("gear", 0), gear, Icon::Gear, true, false, self.ui.tr(S::Settings)) {
             self.open_modal(Modal::Settings);
         }
         right -= 38.0;
@@ -215,7 +215,7 @@ impl App {
         }
         if sc.checked && !sc.found {
             let l = format!("{} scrcpy", self.ui.tr(S::Download));
-            if self.ui.button(hid("dl_scrcpy_big", 0), r, &l, Some(Icon::Download), Kind::Primary, true, F135S) {
+            if self.ui.button(hid("dl_scrcpy_big", 0), r, &l, Some(Icon::Download), Kind::Primary, true) {
                 self.download(DownloadKind::Scrcpy);
             }
             return;
@@ -228,7 +228,7 @@ impl App {
                 "desktop" => S::StopDesktop,
                 _ => S::StopMirror,
             };
-            if self.ui.button(hid("stop", 0), r, self.ui.tr(label), Some(Icon::Stop), Kind::Danger, true, F135S) {
+            if self.ui.button(hid("stop", 0), r, self.ui.tr(label), Some(Icon::Stop), Kind::Danger, true) {
                 self.stop_session();
             }
         } else {
@@ -238,7 +238,7 @@ impl App {
                 _ => S::StartMirror,
             };
             let enabled = dev.is_some() && self.st.scrcpy.found;
-            if self.ui.button(hid("start", 0), r, self.ui.tr(label), Some(Icon::Play), Kind::Primary, enabled, F135S) {
+            if self.ui.button(hid("start", 0), r, self.ui.tr(label), Some(Icon::Play), Kind::Primary, enabled) {
                 self.start_session();
             }
         }
@@ -321,7 +321,7 @@ impl App {
                 let br = RectF::new(r.right() - bw - 8.0, r.cy() - 13.0, bw, 26.0);
                 let kind = if pairing { Kind::Default } else { Kind::Primary };
                 let lab = self.ui.tr(if pairing { S::Pair } else { S::Connect });
-                if self.ui.button(hid("disc", i as u64), br, lab, None, kind, true, T12S) {
+                if self.ui.button(hid("disc", i as u64), br, lab, None, kind, true) {
                     self.wifi_from_discovered(&s.address, pairing);
                 }
                 y += 56.0;
@@ -330,7 +330,7 @@ impl App {
         y += 10.0 - if disc.is_empty() { 0.0 } else { 6.0 };
 
         let wr = RectF::new(x, y, w, 40.0);
-        if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true, T13S) {
+        if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true) {
             self.wifi_from_discovered("", false);
         }
         y += 50.0;
@@ -365,7 +365,7 @@ impl App {
             let bw = self.ui.width(T12S, self.ui.tr(S::Download)) + 44.0;
             let br = RectF::new(r.right() - bw, r.cy() - 13.0, bw, 26.0);
             let kind = if scrcpy { Kind::Primary } else { Kind::Default };
-            if self.ui.button(hid("dl_tool", scrcpy as u64), br, self.ui.tr(S::Download), Some(Icon::Download), kind, true, T12S) {
+            if self.ui.button(hid("dl_tool", scrcpy as u64), br, self.ui.tr(S::Download), Some(Icon::Download), kind, true) {
                 self.download(if scrcpy { DownloadKind::Scrcpy } else { DownloadKind::Gnirehtet });
             }
         } else if checked {
@@ -513,7 +513,7 @@ impl App {
                 x += 7.0;
             }
             let br = RectF::new(x, qa.y + 3.0, bw, 34.0);
-            if self.ui.icon_button(hid("qa", *act as u64), br, *ic, 20.0, *en, false, self.ui.tr(*tip)) {
+            if self.ui.icon_button(hid("qa", *act as u64), br, *ic, *en, false, self.ui.tr(*tip)) {
                 self.quick_action(*act);
             }
             x += bw + 2.0;
@@ -535,7 +535,7 @@ impl App {
                 mx += sw + 8.0;
                 let wifi = d.serial.contains(':') || d.serial.contains('.');
                 let lbl = self.ui.tr(if wifi { S::Wifi } else { S::Usb });
-                mx += self.ui.pill(lbl, Some(if wifi { Icon::Wifi } else { Icon::Usb }), mx, cy, p.text2, p.surface3, false) + 8.0;
+                mx += self.ui.pill(lbl, Lead::Icon(if wifi { Icon::Wifi } else { Icon::Usb }), (mx, cy), p.text2, p.surface3) + 8.0;
                 match &running {
                     Some(m) => {
                         let s = self.ui.tr(match m.as_str() {
@@ -543,19 +543,19 @@ impl App {
                             "desktop" => S::DesktopLive,
                             _ => S::Mirroring,
                         });
-                        mx += self.ui.pill(s, None, mx, cy, p.good, p.surface.mix(p.good, 0.14), true) + 8.0;
+                        mx += self.ui.pill(s, Lead::Dot, (mx, cy), p.good, p.surface.mix(p.good, 0.14)) + 8.0;
                     }
-                    None => mx += self.ui.pill(self.ui.tr(S::Ready), None, mx, cy, p.text2, p.surface3, false) + 8.0,
+                    None => mx += self.ui.pill(self.ui.tr(S::Ready), Lead::None, (mx, cy), p.text2, p.surface3) + 8.0,
                 }
                 if self.st.sharing.contains(&d.serial) {
                     let id = hid("sharepill", 0);
-                    let w = self.ui.pill("", Some(Icon::Globe), mx, cy, p.text2, p.surface3, false);
+                    let w = self.ui.pill("", Lead::Icon(Icon::Globe), (mx, cy), p.text2, p.surface3);
                     self.ui.tip(id, RectF::new(mx, cy - 10.0, w, 20.0), self.ui.tr(S::Shared));
                     mx += w + 8.0;
                 }
                 if running.is_some() && self.st.dirty_restart {
                     let id = hid("restartpill", 0);
-                    let w = self.ui.pill(self.ui.tr(S::Restart), Some(Icon::Alert), mx, cy, p.warn, p.surface.mix(p.warn, 0.14), false);
+                    let w = self.ui.pill(self.ui.tr(S::Restart), Lead::Icon(Icon::Alert), (mx, cy), p.warn, p.surface.mix(p.warn, 0.14));
                     self.ui.tip(id, RectF::new(mx, cy - 10.0, w, 20.0), self.ui.tr(S::ChangesPending));
                 }
             }
@@ -672,13 +672,13 @@ impl App {
         self.field_default(id, self.st.cfg.record_path.clone().unwrap_or_default().as_str());
         let bw = 80.0;
         let fr = RectF::new(row.x, row.y, row.w, 32.0);
-        if self.ui.text_field(id, fr, "Videos", Some(Icon::Folder), M12, rec, false) {
+        if self.ui.text_field(id, fr, "Videos", Some(Icon::Folder), M12, FieldMode::enabled(rec)) {
             let t = self.ui.field_text(id).to_string();
             self.st.cfg.record_path = if t.is_empty() { None } else { Some(t) };
             self.cfg_changed();
         }
         let br = RectF::new(fr.right() - bw - 4.0, fr.y + 3.0, bw, 26.0);
-        if self.ui.button(hid("browse_rec", 0), br, self.ui.tr(S::Browse), None, Kind::Default, rec, T12S) {
+        if self.ui.button(hid("browse_rec", 0), br, self.ui.tr(S::Browse), None, Kind::Default, rec) {
             self.pick_folder(Pick::RecordFolder);
         }
         let _ = row;
@@ -707,7 +707,7 @@ impl App {
         let id = hid("bgcolor", 0);
         self.field_default(id, &hexcur);
         let fr = RectF::new(row.right() - 80.0, row.cy() - 14.0, 80.0, 28.0);
-        if self.ui.text_field(id, fr, "#000000", None, M115, true, false) {
+        if self.ui.text_field(id, fr, "#000000", None, M115, FieldMode::Normal) {
             let t = self.ui.field_text(id).to_string();
             if parse_hex(&t).is_some() && t.len() == 7 {
                 self.st.cfg.background_color = Some(t);
@@ -884,10 +884,9 @@ impl App {
         for (i, (lab, key)) in rows.iter().enumerate() {
             let cy = top + 30.0 + i as f32 * 28.0;
             self.ui.label(T125, self.ui.tr(*lab), x, cy, p.text2);
-            let mut kx = x + left_w - 22.0 - 3.0 * 4.0 - 3.0 * 0.0;
             let widths: Vec<f32> = ["Ctrl", "Alt", "Shift", key].iter().map(|k| (self.ui.width(M11, k) + 12.0).max(22.0)).collect();
             let total: f32 = widths.iter().sum::<f32>() + 3.0 * 4.0;
-            kx = x + left_w - 22.0 - total;
+            let mut kx = x + left_w - 22.0 - total;
             for (k, w) in ["Ctrl", "Alt", "Shift", key].iter().zip(widths.iter()) {
                 self.ui.kbd(k, kx, cy);
                 kx += w + 4.0;
@@ -927,7 +926,7 @@ impl App {
         self.ui.sc.fill(r, 9.0, p.surface2.mix(p.surface, h));
         self.ui.sc.stroke(r, 9.0, 1.0, p.line_strong.mix(p.accent_line, h));
         self.ui.label_sp(T10S, &label.to_uppercase(), r.x + 10.0, r.y + 13.0, p.text3, 0.5);
-        self.ui.text_field(id, RectF::new(r.x + 10.0, r.y + 22.0, r.w - 20.0, 22.0), "", None, M125_F, true, true)
+        self.ui.text_field(id, RectF::new(r.x + 10.0, r.y + 22.0, r.w - 20.0, 22.0), "", None, M125_F, FieldMode::Bare)
     }
 
     // ---------------------------------------------------------------- select menus
@@ -1029,4 +1028,23 @@ pub fn parse_hex(s: &str) -> Option<Color> {
         return None;
     }
     u32::from_str_radix(t, 16).ok().map(Color::rgb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_colours_are_read_with_or_without_the_hash() {
+        assert_eq!(parse_hex("#2196f3").unwrap().hex(), 0x2196f3);
+        assert_eq!(parse_hex("2196F3").unwrap().hex(), 0x2196f3);
+        assert!(parse_hex("#12345").is_none());
+        assert!(parse_hex("#gggggg").is_none());
+    }
+
+    #[test]
+    fn resolutions_are_named_the_way_people_say_them() {
+        assert_eq!(res_name(1920, Lang::En), "1080p (Full HD)");
+        assert_eq!(res_name(3840, Lang::Fr), "2160p (4K)");
+    }
 }

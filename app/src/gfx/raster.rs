@@ -66,7 +66,7 @@ impl Accum {
     }
 
     fn add(&mut self, line: usize, x: i32, v: f32) {
-        if x < 0 || x >= self.w + 1 {
+        if !(0..=self.w).contains(&x) {
             return;
         }
         let i = line + x as usize;
@@ -125,19 +125,8 @@ impl Accum {
             let (nx, ny) = (-dy / len * r, dx / len * r);
             self.polygon(&[(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)]);
         }
-        let join = |s: &mut Accum, p: Pt| s.circle(p.0, p.1, r);
-        if closed {
-            for p in pts {
-                join(self, *p);
-            }
-        } else {
-            for (i, p) in pts.iter().enumerate() {
-                if i == 0 || i == n - 1 || r > 0.9 {
-                    join(self, *p);
-                } else {
-                    join(self, *p);
-                }
-            }
+        for p in pts {
+            self.circle(p.0, p.1, r);
         }
     }
 
@@ -306,10 +295,7 @@ fn arc(out: &mut Vec<Pt>, p0: Pt, rx: f32, ry: f32, rot_deg: f32, large: bool, s
     let cyp = -co * ry * x1p / rx;
     let cx = cp * cxp - sp * cyp + (p0.0 + p1.0) / 2.0;
     let cy = sp * cxp + cp * cyp + (p0.1 + p1.1) / 2.0;
-    let ang = |ux: f32, uy: f32, vx: f32, vy: f32| {
-        let a = (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
-        a
-    };
+    let ang = |ux: f32, uy: f32, vx: f32, vy: f32| (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
     let th1 = ang(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry);
     let mut dth = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
     if !sweep && dth > 0.0 {
@@ -423,4 +409,43 @@ pub fn rrect_poly(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<Pt> {
         }
     }
     pts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_square_covers_its_interior_and_nothing_else() {
+        let mut a = Accum::new(10, 10);
+        a.polygon(&[(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)]);
+        let m = a.finish();
+        assert_eq!(m.data[5 * 10 + 5], 255);
+        assert_eq!(m.data[0], 0);
+        assert_eq!(m.data[9 * 10 + 9], 0);
+    }
+
+    #[test]
+    fn an_edge_through_a_pixel_gives_partial_coverage() {
+        let mut a = Accum::new(8, 8);
+        a.polygon(&[(2.5, 1.0), (6.0, 1.0), (6.0, 6.0), (2.5, 6.0)]);
+        let m = a.finish();
+        let c = m.data[3 * 8 + 2] as i32;
+        assert!((c - 128).abs() <= 2, "coverage was {}", c);
+    }
+
+    #[test]
+    fn relative_closed_paths_are_read() {
+        let polys = parse_path("M1 1h4v4h-4z");
+        assert_eq!(polys.len(), 1);
+        assert!(polys[0].closed);
+        assert_eq!(polys[0].pts[2], (5.0, 5.0));
+    }
+
+    #[test]
+    fn an_arc_ends_where_it_was_asked_to() {
+        let polys = parse_path("M0 0a5 5 0 0 1 10 0");
+        let last = *polys[0].pts.last().unwrap();
+        assert!((last.0 - 10.0).abs() < 1e-3 && last.1.abs() < 1e-3);
+    }
 }

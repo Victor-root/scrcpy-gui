@@ -7,13 +7,12 @@ use crate::gfx::{Color, RectF};
 use crate::i18n::{Lang, S};
 use crate::platform::{self, Input};
 use crate::scene::Renderer;
-use crate::theme::{Palette, ThemeMode, ACCENTS, DEFAULT_ACCENT};
+use crate::theme::{Palette, ThemeMode, DEFAULT_ACCENT};
 use crate::ui::{hid, FieldState, Id, Ui};
 use scrcpy_engine::{
     Component, DeviceSnapshot, DownloadStage, Engine, EngineOptions, Event, ScrcpyConfig, Settings, SettingsStore,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 pub const MIN_W: f32 = 1280.0;
 pub const MIN_H: f32 = 800.0;
@@ -129,10 +128,8 @@ pub struct State {
     pub digit_fields: HashSet<Id>,
     pub dialog_open: bool,
     pub hotkeys: [bool; 3],
-    pub dev_flash: f64,
     pub build_ms: f32,
     pub render_ms: f32,
-    pub last_status: String,
     #[cfg(feature = "demo")]
     pub demo: bool,
 }
@@ -146,7 +143,6 @@ pub struct App {
     pub last_frame: f64,
     pub hwnd: isize,
     pub bg: Color,
-    pub started: f64,
 }
 
 pub fn prefs_path() -> std::path::PathBuf {
@@ -251,15 +247,13 @@ impl App {
             digit_fields: HashSet::new(),
             dialog_open: false,
             hotkeys: [false; 3],
-            dev_flash: 0.0,
             build_ms: 0.0,
             render_ms: 0.0,
-            last_status: String::new(),
             #[cfg(feature = "demo")]
             demo: false,
         };
         let r = Renderer::new(canvas, scale);
-        let mut app = App { ui, r, engine, rt, st, last_frame: platform::now_ms_f(), hwnd, bg: Color::rgb(0), started: platform::now_ms_f() };
+        let mut app = App { ui, r, engine, rt, st, last_frame: platform::now_ms_f(), hwnd, bg: Color::rgb(0) };
         app.bg = app.ui.pal.win;
         app.after_launch();
         app
@@ -592,7 +586,7 @@ impl App {
             Msg::Connect(addr, r) => {
                 self.st.wifi_busy = false;
                 self.st.wifi_result = Some(match r {
-                    Ok(c) if c.outcome.success => WifiResult { ok: true, msg: format!("{} {}", self.ui.tr(S::ConnectedTo).replace("{a}", &addr), ""), hint: None },
+                    Ok(c) if c.outcome.success => WifiResult { ok: true, msg: self.ui.tr(S::ConnectedTo).replace("{a}", &addr), hint: None },
                     Ok(c) => WifiResult {
                         ok: false,
                         msg: self.ui.tr(S::FailedTo).replace("{a}", &addr),
@@ -600,9 +594,6 @@ impl App {
                     },
                     Err(e) => WifiResult { ok: false, msg: e, hint: None },
                 });
-                if let Some(w) = &mut self.st.wifi_result {
-                    w.msg = w.msg.trim().to_string();
-                }
             }
             Msg::Pair(addr, r) => {
                 self.st.wifi_busy = false;
@@ -749,7 +740,14 @@ impl App {
                 self.st.sharing.clear();
                 self.st.relay = false;
             }
-            Event::DevicesChanged(snap) => self.st.devices = snap,
+            Event::DevicesChanged(snap) => {
+                let stale = snap.active.as_ref().is_none_or(|a| !snap.devices.iter().any(|d| &d.serial == a));
+                let first = snap.devices.first().map(|d| d.serial.clone());
+                self.st.devices = snap;
+                if let (true, Some(serial)) = (stale, first) {
+                    self.select_device(serial);
+                }
+            }
             Event::DeviceAdded { .. } | Event::DeviceRemoved { .. } => {}
             Event::DevicesSyncing(b) => self.st.syncing = b,
             Event::SettingsChanged(s) => {
@@ -871,13 +869,7 @@ impl App {
         }
     }
 
-    pub fn palette_accents() -> &'static [(u32, &'static str)] {
-        &ACCENTS
-    }
-
     pub fn field_default(&mut self, id: Id, text: &str) {
-        if !self.ui.fields.contains_key(&id) {
-            self.ui.fields.insert(id, FieldState::with(text));
-        }
+        self.ui.fields.entry(id).or_insert_with(|| FieldState::with(text));
     }
 }

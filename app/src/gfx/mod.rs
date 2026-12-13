@@ -71,7 +71,7 @@ impl Color {
         let f = |n: f32| {
             let k = (n + h / 30.0) % 12.0;
             let a = s * l.min(1.0 - l);
-            l - a * (k - 3.0).min(9.0 - k).min(1.0).max(-1.0)
+            l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
         };
         let c = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
         Color { r: c(f(0.0)), g: c(f(8.0)), b: c(f(4.0)), a: 255 }
@@ -342,7 +342,7 @@ impl Canvas {
             let band = (if in_corner { rad } else { 0.0 } + width + 2.0).ceil() as i32;
             let row_ptr = self.row(y) as *mut [u32];
             let row = unsafe { &mut *row_ptr };
-            let mut scan = |xa: i32, xb: i32, row: &mut [u32]| {
+            let scan = |xa: i32, xb: i32, row: &mut [u32]| {
                 for x in xa.max(bb.x0)..xb.min(bb.x1) {
                     let d = rrect_sd(x as f32 + 0.5, py, cx, cy, hx, hy, mrad);
                     let cov = ((half + 0.5 - d.abs()).clamp(0.0, 1.0) * 255.0) as u32;
@@ -356,42 +356,6 @@ impl Canvas {
             } else {
                 scan(bb.x0, bb.x0 + band, row);
                 scan((bb.x1 - band).max(bb.x0 + band), bb.x1, row);
-            }
-        }
-    }
-
-    pub fn fill_circle(&mut self, cx: f32, cy: f32, rad: f32, c: Color) {
-        self.fill_rrect(RectF::new(cx - rad, cy - rad, rad * 2.0, rad * 2.0), rad, c);
-    }
-
-    /// A soft shadow under a rounded rectangle, not painted beneath the shape itself.
-    pub fn shadow(&mut self, r: RectF, radius: f32, blur: f32, c: Color) {
-        let bb = IRect {
-            x0: (r.x - blur).floor() as i32,
-            y0: (r.y - blur).floor() as i32,
-            x1: (r.right() + blur).ceil() as i32,
-            y1: (r.bottom() + blur).ceil() as i32,
-        }
-        .intersect(&self.clip);
-        if bb.is_empty() {
-            return;
-        }
-        let rad = radius.min(r.w / 2.0).min(r.h / 2.0);
-        let (cx, cy, hx, hy) = (r.cx(), r.cy(), r.w / 2.0, r.h / 2.0);
-        for y in bb.y0..bb.y1 {
-            let row_ptr = self.row(y) as *mut [u32];
-            let row = unsafe { &mut *row_ptr };
-            for x in bb.x0..bb.x1 {
-                let d = rrect_sd(x as f32 + 0.5, y as f32 + 0.5, cx, cy, hx, hy, rad);
-                if d < -1.0 {
-                    continue;
-                }
-                let t = ((d + blur * 0.15) / blur).clamp(0.0, 1.0);
-                let f = 1.0 - t * t * (3.0 - 2.0 * t);
-                let cov = (f * f * 255.0) as u32;
-                if cov > 0 {
-                    blend(&mut row[x as usize], c, cov);
-                }
             }
         }
     }
@@ -449,73 +413,6 @@ impl Canvas {
                 }
             }
         }
-    }
-
-    /// Copies `src` over the clip region at the origin, at the same size.
-    pub fn copy_from(&mut self, src: &Canvas) {
-        let clip = self.clip.intersect(&IRect { x0: 0, y0: 0, x1: src.w, y1: src.h });
-        if clip.is_empty() {
-            return;
-        }
-        for y in clip.y0..clip.y1 {
-            let s = &src.pixels()[(y * src.w + clip.x0) as usize..(y * src.w + clip.x1) as usize];
-            self.row(y)[clip.x0 as usize..clip.x1 as usize].copy_from_slice(s);
-        }
-    }
-
-    /// Mixes `src` (the same size) into the clip region by `t`.
-    pub fn mix_from(&mut self, src: &Canvas, t: f32) {
-        let clip = self.clip.intersect(&IRect { x0: 0, y0: 0, x1: src.w, y1: src.h });
-        if clip.is_empty() {
-            return;
-        }
-        let a = (t.clamp(0.0, 1.0) * 255.0) as u32;
-        for y in clip.y0..clip.y1 {
-            let s = &src.pixels()[(y * src.w) as usize..((y + 1) * src.w) as usize];
-            let row = self.row(y);
-            for x in clip.x0..clip.x1 {
-                let (d, s) = (row[x as usize], s[x as usize]);
-                let ch = |sh: u32| div255(((d >> sh) & 255) * (255 - a) + ((s >> sh) & 255) * a);
-                row[x as usize] = 0xFF00_0000 | ch(16) << 16 | ch(8) << 8 | ch(0);
-            }
-        }
-    }
-
-    /// A blurred picture of the whole canvas, kept at a quarter of the size.
-    pub fn blur_snapshot(&self, radius: i32) -> Blur {
-        let f = 4;
-        let (w, h) = ((self.w / f).max(2), (self.h / f).max(2));
-        let mut small = vec![[0u32; 3]; (w * h) as usize];
-        let src = self.pixels();
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0u32; 3];
-                for dy in 0..f {
-                    let sy = (y * f + dy).min(self.h - 1);
-                    let row = &src[(sy * self.w) as usize..((sy + 1) * self.w) as usize];
-                    for dx in 0..f {
-                        let p = row[(x * f + dx).min(self.w - 1) as usize];
-                        acc[0] += (p >> 16) & 255;
-                        acc[1] += (p >> 8) & 255;
-                        acc[2] += p & 255;
-                    }
-                }
-                let n = (f * f) as u32;
-                small[(y * w + x) as usize] = [acc[0] / n, acc[1] / n, acc[2] / n];
-            }
-        }
-        for _ in 0..2 {
-            box_pass(&mut small, w, h, radius, true);
-            box_pass(&mut small, w, h, radius, false);
-        }
-        let xs = (0..self.w)
-            .map(|x| {
-                let fx = ((x as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (w - 1) as f32);
-                let x0 = fx as usize;
-                (x0, (x0 + 1).min((w - 1) as usize), ((fx - x0 as f32) * 256.0) as u32)
-            })
-            .collect();
-        Blur { w, h, f, small, xs }
     }
 
     /// Sets the clip region to `a` mixed towards `b` by `t`; both are the same size as this canvas.
@@ -605,50 +502,12 @@ impl Canvas {
         }
     }
 
-    /// Mixes the blurred picture over the clip region, `t` of it.
-    pub fn mix_blur(&mut self, b: &Blur, t: f32) {
-        let clip = self.clip;
-        let a = (t.clamp(0.0, 1.0) * 256.0) as u32;
-        if a == 0 || clip.is_empty() {
-            return;
-        }
-        let ia = 256 - a;
-        for y in clip.y0..clip.y1 {
-            let fy = ((y as f32 + 0.5) / b.f as f32 - 0.5).clamp(0.0, (b.h - 1) as f32);
-            let y0 = fy as usize;
-            let y1 = (y0 + 1).min((b.h - 1) as usize);
-            let wy = ((fy - y0 as f32) * 256.0) as u32;
-            let (r0, r1) = (&b.small[y0 * b.w as usize..(y0 + 1) * b.w as usize], &b.small[y1 * b.w as usize..(y1 + 1) * b.w as usize]);
-            let row = self.row(y);
-            for x in clip.x0..clip.x1 {
-                let (x0, x1, wx) = b.xs[x as usize];
-                let d = row[x as usize];
-                let mut px = 0xFF00_0000u32;
-                for (k, sh) in [16u32, 8, 0].iter().enumerate() {
-                    let top = r0[x0][k] * (256 - wx) + r0[x1][k] * wx;
-                    let bot = r1[x0][k] * (256 - wx) + r1[x1][k] * wx;
-                    let blur = ((top * (256 - wy) + bot * wy) >> 16) & 255;
-                    px |= ((((d >> sh) & 255) * ia + blur * a) >> 8) << sh;
-                }
-                row[x as usize] = px;
-            }
-        }
-    }
-
     pub fn fill_rect_clip(&mut self, c: Color) {
         let clip = self.clip;
         for y in clip.y0..clip.y1 {
             self.span(y, clip.x0, clip.x1, c);
         }
     }
-}
-
-pub struct Blur {
-    w: i32,
-    h: i32,
-    f: i32,
-    small: Vec<[u32; 3]>,
-    xs: Vec<(usize, usize, u32)>,
 }
 
 fn box_pass(buf: &mut [[u32; 3]], w: i32, h: i32, radius: i32, horizontal: bool) {
@@ -681,5 +540,40 @@ fn box_pass(buf: &mut [[u32; 3]], w: i32, h: i32, radius: i32, horizontal: bool)
         for i in 0..len {
             buf[idx(line, i)] = tmp[i as usize];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsl_survives_a_round_trip() {
+        for hex in [0x2196F3u32, 0xE91E63, 0x4CAF50, 0xFFC107, 0x795548] {
+            let c = Color::rgb(hex);
+            let (h, s, l) = c.to_hsl();
+            let back = Color::from_hsl(h, s, l);
+            assert!((c.r as i32 - back.r as i32).abs() <= 1 && (c.g as i32 - back.g as i32).abs() <= 1 && (c.b as i32 - back.b as i32).abs() <= 1, "{:06x}", hex);
+        }
+    }
+
+    #[test]
+    fn a_filled_rounded_rectangle_is_solid_inside_and_soft_at_the_corner() {
+        let mut cv = Canvas::new(40, 40);
+        cv.clear(Color::rgb(0));
+        cv.fill_rrect(RectF::new(4.0, 4.0, 32.0, 32.0), 10.0, Color::rgb(0xffffff));
+        assert_eq!(cv.pixels()[20 * 40 + 20] & 0xFFFFFF, 0xFFFFFF);
+        assert_eq!(cv.pixels()[4 * 40 + 4] & 0xFFFFFF, 0);
+        let edge = cv.pixels()[20 * 40 + 4] & 0xFF;
+        assert!(edge > 0, "the straight edge should be covered");
+    }
+
+    #[test]
+    fn a_translucent_fill_mixes_with_what_is_below() {
+        let mut cv = Canvas::new(8, 8);
+        cv.clear(Color::rgb(0));
+        cv.fill_rrect(RectF::new(0.0, 0.0, 8.0, 8.0), 0.0, Color::rgb(0xffffff).alpha(0.5));
+        let v = cv.pixels()[3 * 8 + 3] & 0xFF;
+        assert!((v as i32 - 128).abs() <= 2);
     }
 }

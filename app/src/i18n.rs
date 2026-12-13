@@ -11,6 +11,9 @@ macro_rules! strings {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum S { $($k),* }
         impl S {
+            #[cfg(test)]
+            pub const ALL: &'static [S] = &[$(S::$k),*];
+
             pub fn text(self, lang: Lang) -> &'static str {
                 match (self, lang) {
                     $((S::$k, Lang::En) => $en, (S::$k, Lang::Fr) => $fr,)*
@@ -47,8 +50,6 @@ strings! {
     Shared: "Internet shared", "Internet partagé";
     ReadyConnect: "Ready to connect", "Prêt à se connecter";
     WaitPair: "Waiting for pairing", "En attente d'association";
-    Scrcpy: "scrcpy", "scrcpy";
-    Gnirehtet: "Gnirehtet", "Gnirehtet";
     Installed: "Installed", "Installé";
     Missing: "Not installed", "Non installé";
     UpToDate: "Up to date", "À jour";
@@ -89,8 +90,6 @@ strings! {
     AudioCodec: "Audio codec", "Codec audio";
     Recording: "Recording", "Enregistrement";
     Record: "Record the session", "Enregistrer la session";
-    Folder: "Folder", "Dossier";
-    RecHint: "File name: scrcpy_device_date.mkv", "Nom du fichier : scrcpy_appareil_date.mkv";
     Browse: "Browse", "Parcourir";
     Window: "Window", "Fenêtre";
     OnTop: "Always on top", "Toujours au premier plan";
@@ -98,7 +97,6 @@ strings! {
     Borderless: "Borderless window", "Fenêtre sans bordure";
     RememberPos: "Remember position", "Mémoriser la position";
     Background: "Background", "Fond";
-    Shortcuts: "Global shortcuts", "Raccourcis globaux";
     ScShot: "Capture", "Capture";
     ScCenter: "Recenter", "Recentrer";
     ScDrag: "Move", "Glisser";
@@ -131,7 +129,6 @@ strings! {
     RotDefault: "Default", "Par défaut";
     RotMirror: "Mirrored", "Inversée";
     Cam: "Camera", "Caméra";
-    Facing: "Facing", "Orientation";
     Back: "Back", "Arrière";
     Front: "Front", "Avant";
     External: "Ext.", "Ext.";
@@ -142,13 +139,11 @@ strings! {
     HighSpeed: "High speed", "Haute vitesse";
     Torch: "Torch", "Lampe";
     Zoom: "Zoom", "Zoom";
-    ListCameras: "Read cameras from the device", "Lire les caméras de l'appareil";
     Vdisplay: "Virtual display", "Affichage virtuel";
     Width: "Width", "Largeur";
     Height: "Height", "Hauteur";
     Density: "Density", "Densité";
     Flex: "Resize with the window", "Adapter à la fenêtre";
-    VdHint: "Opens a separate desktop on the device.", "Ouvre un bureau distinct sur l'appareil.";
     Net: "Internet sharing", "Partage Internet";
     NetDesc: "Shares this computer's connection with the device through Gnirehtet.", "Partage la connexion de l'ordinateur via Gnirehtet.";
     ShareOn: "Share the connection", "Partager la connexion";
@@ -160,9 +155,7 @@ strings! {
     SettingsTitle: "Settings", "Paramètres";
     SettingsSub: "Tools, language and connection", "Outils, langue et connexion";
     Tools: "Tools", "Outils";
-    ScrcpyPath: "Folder for scrcpy and adb", "Dossier de scrcpy et adb";
     PathPh: "Default: scrcpy-bin next to the application", "Par défaut : scrcpy-bin à côté de l'application";
-    CheckUpdate: "Check for updates", "Rechercher des mises à jour";
     Language: "Language", "Langue";
     Adb: "Connection", "Connexion";
     KillAdb: "Restart the adb server", "Redémarrer le serveur adb";
@@ -173,8 +166,7 @@ strings! {
     WifiSub: "Wireless debugging", "Débogage sans fil";
     TabConnect: "Connect", "Connecter";
     TabPair: "Pair", "Associer";
-    Address: "Address and port", "Adresse et port";
-    Code: "Pairing code", "Code d'association";
+    NoRecents: "No recent connection", "Aucune connexion récente";
     Recent: "Recent connections", "Connexions récentes";
     PairHint: "On the device, open Developer options, then Wireless debugging, then Pair device with pairing code.", "Sur l'appareil, ouvrez Options pour les développeurs, puis Débogage sans fil, puis Associer l'appareil avec un code d'association.";
     Connecting: "Connecting", "Connexion en cours";
@@ -186,27 +178,51 @@ strings! {
     AccentTitle: "Accent color", "Couleur d'accentuation";
     AccentSub: "Applied everywhere, in both themes", "Appliquée partout, dans les deux thèmes";
     Custom: "Custom", "Personnalisée";
-    Hex: "Hex value", "Valeur hexadécimale";
     Reset: "Reset", "Réinitialiser";
     TShot: "Screenshot copied to the clipboard", "Capture copiée dans le presse-papiers";
     TSent: "File sent to Downloads", "Fichier envoyé vers Téléchargements";
     TInstalled: "APK installed", "APK installé";
-    TNoRun: "Start a session first", "Démarrez d'abord une session";
     TDrag: "Move the window with the mouse, click to drop it", "Déplacez la fenêtre à la souris, cliquez pour la déposer";
     TCleared: "Log cleared", "Journal effacé";
     TCopied: "Log copied", "Journal copié";
     TSaved: "Report saved", "Rapport enregistré";
-    TStarted: "Session started", "Session démarrée";
-    TStopped: "Session stopped", "Session arrêtée";
     TAdb: "adb server restarted", "Serveur adb redémarré";
     TRecents: "Recent connections cleared", "Connexions récentes effacées";
     TEnabled: "Internet sharing enabled", "Partage Internet activé";
     TDisabled: "Internet sharing disabled", "Partage Internet désactivé";
-    TInstalledScrcpy: "scrcpy installed", "scrcpy installé";
-    Demo: "Mock-up states", "États de la maquette";
-    DNormal: "Normal", "Normal";
-    DEmpty: "No device", "Aucun appareil";
-    DMissing: "scrcpy missing", "scrcpy absent";
-    DDl: "Downloading", "Téléchargement";
-    DRun: "Session running", "Session active";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_text_exists_in_both_languages_and_stays_clean() {
+        for s in S::ALL {
+            for lang in [Lang::En, Lang::Fr] {
+                let t = s.text(lang);
+                assert!(!t.trim().is_empty(), "{:?} is empty in {:?}", s, lang);
+                assert!(!t.contains('\u{2014}'), "{:?} has a long dash in {:?}", s, lang);
+            }
+        }
+    }
+
+    #[test]
+    fn placeholders_match_between_languages() {
+        for s in S::ALL {
+            for ph in ["{a}", "{v}"] {
+                assert_eq!(s.text(Lang::En).contains(ph), s.text(Lang::Fr).contains(ph), "{:?} {}", s, ph);
+            }
+        }
+    }
+
+    #[test]
+    fn french_never_addresses_the_user_informally() {
+        for s in S::ALL {
+            let t = s.text(Lang::Fr).to_lowercase();
+            for word in [" tu ", " ton ", " ta ", " tes ", " toi "] {
+                assert!(!format!(" {} ", t).contains(word), "{:?} uses the informal form", s);
+            }
+        }
+    }
 }

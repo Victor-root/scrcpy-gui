@@ -25,7 +25,7 @@ impl App {
             let icons = [Icon::Copy, Icon::Download, Icon::Trash, Icon::Expand];
             for i in 0..4 {
                 let br = RectF::new(r.right() - 8.0 - (4 - i) as f32 * 32.0, r.y + 5.0, 32.0, 32.0);
-                if self.ui.icon_button(hid("conbtn", i as u64), br, icons[i], 18.0, true, false, self.ui.tr(tips[i])) {
+                if self.ui.icon_button(hid("conbtn", i as u64), br, icons[i], true, false, self.ui.tr(tips[i])) {
                     self.console_action(i);
                 }
             }
@@ -82,10 +82,10 @@ impl App {
         let bw = 76.0;
         let id = hid(if big { "term2" } else { "term" }, 0);
         let fr = RectF::new(r.x + pad + 34.0, r.y + 4.0, r.w - pad - 34.0 - bw - 14.0, r.h - 8.0);
-        self.ui.text_field(id, fr, self.ui.tr(S::TermPh), None, Font::mono(24), true, true);
+        self.ui.text_field(id, fr, self.ui.tr(S::TermPh), None, Font::mono(24), FieldMode::Bare);
         let mut run = self.ui.submitted.contains(&id);
         let br = RectF::new(r.right() - bw - 8.0, r.cy() - 13.0, bw, 26.0);
-        if self.ui.button(hid(if big { "runbtn2" } else { "runbtn" }, 0), br, self.ui.tr(S::Run), None, Kind::Primary, true, T12S) {
+        if self.ui.button(hid(if big { "runbtn2" } else { "runbtn" }, 0), br, self.ui.tr(S::Run), None, Kind::Primary, true) {
             run = true;
         }
         if run {
@@ -94,7 +94,9 @@ impl App {
                 self.run_terminal(cmd);
             }
             self.ui.set_field(id, "");
-            self.ui.fields.get_mut(&id).map(|f| *f = FieldState::default());
+            if let Some(f) = self.ui.fields.get_mut(&id) {
+                *f = FieldState::default();
+            }
         }
     }
 
@@ -254,7 +256,7 @@ impl App {
         }
         let rb = RectF::new(r.right() - 14.0 - 100.0, ry, 100.0, 32.0);
         let fr = RectF::new(pv.right() + 10.0, ry, rb.x - pv.right() - 20.0, 32.0);
-        if self.ui.text_field(id, fr, "#000000", Some(Icon::Palette), M12, true, false) {
+        if self.ui.text_field(id, fr, "#000000", Some(Icon::Palette), M12, FieldMode::Normal) {
             let t = self.ui.field_text(id).to_string();
             if t.len() == 7 {
                 if let Some(c) = parse_hex(&t) {
@@ -262,7 +264,7 @@ impl App {
                 }
             }
         }
-        if self.ui.button(hid("accreset", 0), rb, self.ui.tr(S::Reset), None, Kind::Default, true, T125S) {
+        if self.ui.button(hid("accreset", 0), rb, self.ui.tr(S::Reset), None, Kind::Default, true) {
             self.set_accent(Color::rgb(crate::theme::DEFAULT_ACCENT));
         }
     }
@@ -314,7 +316,7 @@ impl App {
         let subtitle = if kind == Modal::Console { "adb, scrcpy, Gnirehtet" } else { self.ui.tr(sub) };
         self.ui.label(T12, subtitle, r.x + 63.0, r.y + 44.0, p.text3);
         let xb = RectF::new(r.right() - 16.0 - 34.0, r.y + 14.0, 34.0, 34.0);
-        if self.ui.icon_button(hid("modalx", 0), xb, Icon::X, 20.0, true, false, self.ui.tr(S::Close)) {
+        if self.ui.icon_button(hid("modalx", 0), xb, Icon::X, true, false, self.ui.tr(S::Close)) {
             self.close_modal();
         }
         if kind == Modal::Console {
@@ -322,7 +324,7 @@ impl App {
             let icons = [Icon::Copy, Icon::Download, Icon::Trash];
             for i in 0..3 {
                 let br = RectF::new(xb.x - 6.0 - (3 - i) as f32 * 34.0, r.y + 14.0, 34.0, 34.0);
-                if self.ui.icon_button(hid("conbig", i as u64), br, icons[i], 18.0, true, false, self.ui.tr(tips[i])) {
+                if self.ui.icon_button(hid("conbig", i as u64), br, icons[i], true, false, self.ui.tr(tips[i])) {
                     self.console_action(i);
                 }
             }
@@ -366,36 +368,36 @@ impl App {
             let kind = if *scrcpy { crate::bridge::DownloadKind::Scrcpy } else { crate::bridge::DownloadKind::Gnirehtet };
             if down {
                 let s = format!("{}%", pct);
-                self.ui.pill(&s, None, row.right() - 14.0 - 52.0, row.cy(), p.warn, p.surface.mix(p.warn, 0.14), false);
+                self.ui.pill(&s, Lead::None, (row.right() - 14.0 - 52.0, row.cy()), p.warn, p.surface.mix(p.warn, 0.14));
             } else if !found {
                 let br = RectF::new(row.right() - 12.0 - 110.0, row.cy() - 13.0, 110.0, 26.0);
-                if self.ui.button(hid("setdl", *scrcpy as u64), br, self.ui.tr(S::Download), Some(Icon::Download), Kind::Primary, true, T12S) {
+                if self.ui.button(hid("setdl", *scrcpy as u64), br, self.ui.tr(S::Download), Some(Icon::Download), Kind::Primary, true) {
                     self.download(kind);
                 }
             } else if let Some(v) = latest {
                 let label = self.ui.tr(S::UpdateTo).replace("{v}", &v);
                 let w = self.ui.width(T12S, &label) + 40.0;
                 let br = RectF::new(row.right() - 12.0 - w, row.cy() - 13.0, w, 26.0);
-                if self.ui.button(hid("setupd", 0), br, &label, Some(Icon::Zap), Kind::Primary, true, T12S) {
+                if self.ui.button(hid("setupd", 0), br, &label, Some(Icon::Zap), Kind::Primary, true) {
                     self.download(kind);
                 }
             } else {
                 let s = self.ui.tr(if *scrcpy { S::UpToDate } else { S::Installed });
                 let w = self.ui.width(T11S, s) + 16.0;
-                self.ui.pill(s, None, row.right() - 14.0 - w, row.cy(), p.good, p.surface.mix(p.good, 0.14), false);
+                self.ui.pill(s, Lead::None, (row.right() - 14.0 - w, row.cy()), p.good, p.surface.mix(p.good, 0.14));
             }
         }
         y += 92.0 + 8.0;
         let id = hid("toolspath", 0);
         self.field_default(id, self.st.cfg.scrcpy_path.clone().unwrap_or_default().as_str());
         let fr = RectF::new(b.x, y, b.w, 32.0);
-        if self.ui.text_field(id, fr, self.ui.tr(S::PathPh), Some(Icon::Folder), M115, true, false) {
+        if self.ui.text_field(id, fr, self.ui.tr(S::PathPh), Some(Icon::Folder), M115, FieldMode::Normal) {
             let t = self.ui.field_text(id).to_string();
             self.st.cfg.scrcpy_path = if t.is_empty() { None } else { Some(t) };
             self.cfg_changed();
         }
         let br = RectF::new(fr.right() - 86.0 - 4.0, fr.y + 3.0, 86.0, 26.0);
-        if self.ui.button(hid("browse_tools", 0), br, self.ui.tr(S::Browse), None, Kind::Default, true, T12S) {
+        if self.ui.button(hid("browse_tools", 0), br, self.ui.tr(S::Browse), None, Kind::Default, true) {
             self.pick_folder(Pick::ToolsFolder);
         }
         y += 32.0 + 14.0;
@@ -407,7 +409,7 @@ impl App {
         self.ui.caption(self.ui.tr(S::Adb), b.x, y + 7.0);
         y += 20.0;
         let w1 = self.ui.width(T125S, self.ui.tr(S::KillAdb)) + 48.0;
-        if self.ui.button(hid("killadb", 0), RectF::new(b.x, y, w1, 32.0), self.ui.tr(S::KillAdb), Some(Icon::Sync), Kind::Default, true, T125S) {
+        if self.ui.button(hid("killadb", 0), RectF::new(b.x, y, w1, 32.0), self.ui.tr(S::KillAdb), Some(Icon::Sync), Kind::Default, true) {
             let e = self.engine.clone();
             let path = self.st.cfg.scrcpy_path.clone();
             self.rt.spawn(async move {
@@ -418,14 +420,14 @@ impl App {
             });
         }
         let w2 = self.ui.width(T125S, self.ui.tr(S::ClearRecents)) + 48.0;
-        if self.ui.button(hid("clearrecents", 0), RectF::new(b.x + w1 + 8.0, y, w2, 32.0), self.ui.tr(S::ClearRecents), Some(Icon::Trash), Kind::Default, true, T125S) {
+        if self.ui.button(hid("clearrecents", 0), RectF::new(b.x + w1 + 8.0, y, w2, 32.0), self.ui.tr(S::ClearRecents), Some(Icon::Trash), Kind::Default, true) {
             let _ = self.engine.update_settings(|s| s.clear_recent_connections());
             self.toast(Icon::Trash, self.ui.tr(S::TRecents));
         }
         let fy = r.bottom() - 56.0;
         self.ui.sc.fill(RectF::new(r.x, fy, r.w, 1.0), 0.0, p.line);
         let db = RectF::new(r.right() - 18.0 - 96.0, fy + 12.0, 96.0, 34.0);
-        if self.ui.button(hid("setdone", 0), db, self.ui.tr(S::Done), None, Kind::Primary, true, T13S) {
+        if self.ui.button(hid("setdone", 0), db, self.ui.tr(S::Done), None, Kind::Primary, true) {
             self.close_modal();
         }
     }
@@ -442,7 +444,7 @@ impl App {
         if self.st.wifi_tab == 0 {
             let id = hid("wifiaddr", 0);
             let fr = RectF::new(b.x, y, b.w, 34.0);
-            self.ui.text_field(id, fr, "192.168.1.20:5555", Some(Icon::Link), M12, true, false);
+            self.ui.text_field(id, fr, "192.168.1.20:5555", Some(Icon::Link), M12, FieldMode::Normal);
             if self.st.wifi_busy {
                 self.ui.animating = true;
             }
@@ -467,19 +469,19 @@ impl App {
                 self.ui.sc.icon(Icon::Wifi, row.x + 22.0, row.cy(), 14.0, p.text3);
                 self.ui.label(M12, a, row.x + 38.0, row.cy(), p.text);
                 let br = RectF::new(row.right() - 8.0 - 76.0, row.cy() - 13.0, 76.0, 26.0);
-                if self.ui.button(hid("recentgo", i as u64), br, self.ui.tr(S::Connect), None, Kind::Default, true, T12S) {
+                if self.ui.button(hid("recentgo", i as u64), br, self.ui.tr(S::Connect), None, Kind::Default, true) {
                     self.ui.set_field(id, a);
                     self.connect(a.clone());
                 }
             }
             if recents.is_empty() {
-                self.ui.label_center(T12, "\u{2014}", b.cx(), y + 18.0, p.text3);
+                self.ui.label_center(T12, self.ui.tr(S::NoRecents), b.cx(), y + 18.0, p.text3);
             }
             let by = r.bottom() - 14.0 - 34.0;
             let (lab, busy) = (self.ui.tr(S::Connect), self.st.wifi_busy);
             let enabled = !busy && !self.ui.field_text(id).trim().is_empty();
             let btn = RectF::new(b.right() - 110.0, by, 110.0, 34.0);
-            let go = self.ui.button(hid("wificonnect", 0), btn, if busy { self.ui.tr(S::Connecting) } else { lab }, None, Kind::Primary, enabled, T13S);
+            let go = self.ui.button(hid("wificonnect", 0), btn, if busy { self.ui.tr(S::Connecting) } else { lab }, None, Kind::Primary, enabled);
             if go || (self.ui.submitted.contains(&id) && enabled) {
                 let a = self.ui.field_text(id).to_string();
                 self.connect(a);
@@ -490,8 +492,8 @@ impl App {
             self.st.digit_fields.insert(idc);
             let fa = RectF::new(b.x, y, b.w * 0.6 - 5.0, 34.0);
             let fc = RectF::new(b.x + b.w * 0.6 + 5.0, y, b.w * 0.4 - 5.0, 34.0);
-            self.ui.text_field(ida, fa, "192.168.1.20:41233", Some(Icon::Link), M12, true, false);
-            self.ui.text_field(idc, fc, "123456", None, M12, true, false);
+            self.ui.text_field(ida, fa, "192.168.1.20:41233", Some(Icon::Link), M12, FieldMode::Normal);
+            self.ui.text_field(idc, fc, "123456", None, M12, FieldMode::Normal);
             y += 34.0 + 12.0;
             let lines = self.ui.text.wrap(T125, self.ui.tr(S::PairHint), b.w - 40.0);
             let bh = lines.len() as f32 * 18.0 + 22.0;
@@ -510,7 +512,7 @@ impl App {
             let enabled = !busy && code == 6 && !self.ui.field_text(ida).trim().is_empty();
             let btn = RectF::new(b.right() - 110.0, by, 110.0, 34.0);
             let lab = if busy { self.ui.tr(S::Connecting) } else { self.ui.tr(S::Pair) };
-            let go = self.ui.button(hid("wifipair", 0), btn, lab, None, Kind::Primary, enabled, T13S);
+            let go = self.ui.button(hid("wifipair", 0), btn, lab, None, Kind::Primary, enabled);
             if go || (self.ui.submitted.contains(&idc) && enabled) {
                 let (a, c) = (self.ui.field_text(ida).to_string(), self.ui.field_text(idc).to_string());
                 self.pair(a, c);

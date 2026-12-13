@@ -7,7 +7,6 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
     Phone,
-    Tablet,
     Tv,
     Usb,
     Wifi,
@@ -32,7 +31,6 @@ pub enum Icon {
     Moon,
     Auto,
     Refresh,
-    Plus,
     Chev,
     ChevUp,
     Check,
@@ -58,7 +56,6 @@ fn spec(i: Icon) -> &'static [(char, &'static str)] {
     use Icon::*;
     match i {
         Phone => &[('r', "7 2.5 10 19 2.5"), ('p', "M11 18.5h2")],
-        Tablet => &[('r', "4 3 16 18 2.5"), ('p', "M11 18h2")],
         Tv => &[('r', "3 4 18 12 2"), ('p', "M8 20h8M12 16v4")],
         Usb => &[('p', "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4")],
         Wifi => &[('p', "M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"), ('C', "12 19.2 1.1")],
@@ -83,7 +80,6 @@ fn spec(i: Icon) -> &'static [(char, &'static str)] {
         Moon => &[('p', "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z")],
         Auto => &[('c', "12 12 8.5"), ('f', "M12 3.5a8.5 8.5 0 0 1 0 17z")],
         Refresh => &[('p', "M20 11a8 8 0 0 0-14.5-4M4 4v4h4M4 13a8 8 0 0 0 14.5 4M20 20v-4h-4")],
-        Plus => &[('p', "M12 5v14M5 12h14")],
         Chev => &[('p', "M6 9l6 6 6-6")],
         ChevUp => &[('p', "M6 15l6-6 6 6")],
         Check => &[('p', "M5 12.5l4.5 4.5L19 7.5")],

@@ -39,14 +39,12 @@ thread_local! {
     static TRACKING: RefCell<bool> = const { RefCell::new(false) };
 }
 
-static mut BACK: Back = Back { dc: 0, bmp: 0, old: 0, w: 0, h: 0 };
+static mut BACK: Back = Back { dc: 0, bmp: 0, old: 0 };
 
 struct Back {
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
-    w: i32,
-    h: i32,
 }
 
 pub const WM_WAKE: u32 = WM_APP + 1;
@@ -302,7 +300,7 @@ pub fn make_back(hwnd: HWND, w: i32, h: i32) -> Canvas {
         let bmp = CreateDIBSection(wdc, &bi, DIB_RGB_COLORS, &mut bits, 0, 0);
         ReleaseDC(hwnd, wdc);
         let old = SelectObject(dc, bmp);
-        *b = Back { dc, bmp, old, w, h };
+        *b = Back { dc, bmp, old };
         Canvas::from_raw(bits as *mut u32, w, h)
     }
 }
@@ -317,11 +315,6 @@ pub fn present(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
         BitBlt(dc, x, y, w, h, b.dc, x, y, SRCCOPY);
         ReleaseDC(hwnd, dc);
     }
-}
-
-pub fn set_title(hwnd: HWND, t: &str) {
-    let w = wide(t);
-    unsafe { SetWindowTextW(hwnd, w.as_ptr()) };
 }
 
 /// Matches the title bar to the theme where Windows allows it.
