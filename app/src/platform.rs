@@ -28,6 +28,7 @@ pub const HK_SHOT: i32 = 1;
 pub const HK_CENTER: i32 = 2;
 pub const HK_DRAG: i32 = 3;
 
+static CLOSING_PLACEMENT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 pub static BUSY: AtomicBool = AtomicBool::new(false);
 pub static RESIZE_HOOK: AtomicUsize = AtomicUsize::new(0);
 pub static HWND_G: AtomicIsize = AtomicIsize::new(0);
@@ -201,6 +202,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_CLOSE => {
+            if let Ok(mut p) = CLOSING_PLACEMENT.lock() {
+                *p = Some(placement(hwnd));
+            }
             DestroyWindow(hwnd);
             return 0;
         }
@@ -259,6 +263,32 @@ pub fn create_window(title: &str, logical_w: i32, logical_h: i32) -> HWND {
         SetWindowPos(hwnd, 0, ((sw - w) / 2).max(0), ((sh - h) / 2).max(0), w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         hwnd
     }
+}
+
+/// The placement taken as the window closed, else the live one.
+pub fn final_placement(hwnd: HWND) -> String {
+    CLOSING_PLACEMENT.lock().ok().and_then(|p| p.clone()).unwrap_or_else(|| placement(hwnd))
+}
+
+/// Where the window stands, as "left,top,right,bottom,maximized".
+pub fn placement(hwnd: HWND) -> String {
+    let mut wp: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+    wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+    unsafe { GetWindowPlacement(hwnd, &mut wp) };
+    let r = wp.normal;
+    format!("{},{},{},{},{}", r.left, r.top, r.right, r.bottom, (wp.show_cmd == SW_SHOWMAXIMIZED) as u8)
+}
+
+pub fn restore_placement(hwnd: HWND, text: &str) {
+    let n: Vec<i32> = text.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    if n.len() != 5 || n[2] - n[0] < 200 || n[3] - n[1] < 200 {
+        return;
+    }
+    let mut wp: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+    wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+    wp.show_cmd = if n[4] == 1 { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL };
+    wp.normal = RECT { left: n[0], top: n[1], right: n[2], bottom: n[3] };
+    unsafe { SetWindowPlacement(hwnd, &wp) };
 }
 
 pub fn show(hwnd: HWND) {

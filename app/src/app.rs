@@ -163,6 +163,16 @@ fn demo_settings() -> Option<std::path::PathBuf> {
     Some(path)
 }
 
+/// The saved window position, if any.
+pub fn load_window() -> Option<String> {
+    #[cfg(feature = "demo")]
+    if std::env::var("SCRCPYGUI_DEMO").is_ok() {
+        return None;
+    }
+    let text = std::fs::read_to_string(prefs_path()).ok()?;
+    text.lines().find_map(|l| l.strip_prefix("window=")).map(|v| v.trim().to_string())
+}
+
 fn load_prefs() -> (ThemeMode, Color, Lang) {
     let mut mode = ThemeMode::Auto;
     let mut accent = Color::rgb(DEFAULT_ACCENT);
@@ -334,7 +344,7 @@ impl App {
             ThemeMode::Auto => "auto",
         };
         let lang = if self.st.lang == Lang::Fr { "fr" } else { "en" };
-        let text = format!("theme={}\naccent={:06x}\nlang={}\n", theme, self.st.accent.hex(), lang);
+        let text = format!("theme={}\naccent={:06x}\nlang={}\nwindow={}\n", theme, self.st.accent.hex(), lang, platform::final_placement(self.hwnd));
         if let Some(dir) = prefs_path().parent() {
             let _ = std::fs::create_dir_all(dir);
         }

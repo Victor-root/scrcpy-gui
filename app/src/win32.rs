@@ -66,6 +66,16 @@ pub struct WNDCLASSEXW {
 }
 
 #[repr(C)]
+pub struct WINDOWPLACEMENT {
+    pub length: u32,
+    pub flags: u32,
+    pub show_cmd: u32,
+    pub pt_min: POINT,
+    pub pt_max: POINT,
+    pub normal: RECT,
+}
+
+#[repr(C)]
 pub struct PAINTSTRUCT {
     pub hdc: HDC,
     pub fErase: BOOL,
@@ -246,6 +256,8 @@ pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
 pub const WS_CLIPCHILDREN: u32 = 0x02000000;
 pub const CW_USEDEFAULT: i32 = i32::MIN;
 pub const SW_SHOW: i32 = 5;
+pub const SW_SHOWNORMAL: u32 = 1;
+pub const SW_SHOWMAXIMIZED: u32 = 3;
 pub const SW_SHOWDEFAULT: i32 = 10;
 pub const IDC_ARROW: usize = 32512;
 pub const IDC_IBEAM: usize = 32513;
@@ -368,6 +380,8 @@ extern "system" {
     pub fn GetForegroundWindow() -> HWND;
     pub fn GetCursorPos(pt: *mut POINT) -> BOOL;
     pub fn ScreenToClient(hwnd: HWND, pt: *mut POINT) -> BOOL;
+    pub fn GetWindowPlacement(hwnd: HWND, wp: *mut WINDOWPLACEMENT) -> BOOL;
+    pub fn SetWindowPlacement(hwnd: HWND, wp: *const WINDOWPLACEMENT) -> BOOL;
     pub fn AdjustWindowRectExForDpi(r: *mut RECT, style: u32, menu: BOOL, ex: u32, dpi: u32) -> BOOL;
 }
 

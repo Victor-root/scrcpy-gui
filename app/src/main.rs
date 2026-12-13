@@ -56,6 +56,9 @@ fn main() {
     let (lw, lh) = (MIN_W as i32, MIN_H as i32);
     let hwnd = platform::create_window("ScrcpyGUI", lw, lh);
     platform::set_min_logical(MIN_W as i32, MIN_H as i32);
+    if let Some(w) = app::load_window() {
+        platform::restore_placement(hwnd, &w);
+    }
     let scale = platform::dpi_scale(hwnd);
     let (cw, ch) = platform::client_size(hwnd);
     let canvas = platform::make_back(hwnd, cw, ch);
@@ -163,6 +166,7 @@ fn main() {
         let timeout = if app.st.mode == theme::ThemeMode::Auto { timeout.min(1500) } else { timeout };
         unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
     }
+    app.save_prefs();
     app.engine.shutdown();
     unsafe { timeEndPeriod(1) };
 }
