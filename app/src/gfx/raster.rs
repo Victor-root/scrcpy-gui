@@ -95,6 +95,13 @@ impl Accum {
         }
     }
 
+    /// A closed contour kept in its own winding direction, so that holes cancel the fill.
+    pub fn contour(&mut self, pts: &[Pt]) {
+        for i in 0..pts.len() {
+            self.line(pts[i], pts[(i + 1) % pts.len()]);
+        }
+    }
+
     pub fn finish(self) -> Mask {
         let mut data = Vec::with_capacity((self.w * self.h) as usize);
         for y in 0..self.h {
