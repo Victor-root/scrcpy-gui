@@ -203,11 +203,11 @@ fn load_prefs() -> (ThemeMode, Color, Lang) {
 }
 
 fn system_lang() -> Lang {
-    let l = std::env::var("LANG").unwrap_or_default();
-    if l.starts_with("fr") {
-        return Lang::Fr;
+    if crate::sysdark::is_french() {
+        Lang::Fr
+    } else {
+        Lang::En
     }
-    Lang::En
 }
 
 pub fn system_is_dark() -> bool {
