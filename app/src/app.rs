@@ -210,7 +210,7 @@ impl App {
         #[cfg(feature = "demo")]
         let settings_path = demo_settings();
         #[cfg(not(feature = "demo"))]
-        let settings_path = None;
+        let settings_path: Option<std::path::PathBuf> = None;
         if let Some(p) = &settings_path {
             let _ = SETTINGS_PATH.set(p.clone());
         }
