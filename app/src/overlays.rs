@@ -548,7 +548,9 @@ impl App {
         let p = self.ui.pal;
         let n = m.items.len();
         let h = (n as f32 * 30.0 + 8.0).min(300.0);
-        let w = m.anchor.w.max(140.0);
+        let widest = m.items.iter().map(|i| i.1.clone()).collect::<Vec<_>>();
+        let widest = widest.iter().map(|l| self.ui.width(T125S, l)).fold(0.0f32, f32::max);
+        let w = m.anchor.w.max(140.0).max((widest + 56.0).min(420.0));
         let mut x = m.anchor.x;
         x = x.min(win.w - w - 10.0).max(8.0);
         let below = m.anchor.bottom() + 6.0 + h < win.h - 4.0;
