@@ -1,0 +1,106 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod bridge;
+#[cfg(feature = "demo")]
+mod demo;
+mod gfx;
+mod i18n;
+mod logo;
+mod overlays;
+mod platform;
+mod scene;
+mod sysdark;
+mod theme;
+mod ui;
+mod view;
+mod win32;
+
+use app::{App, MIN_H, MIN_W};
+use platform::Input;
+use win32::*;
+
+fn main() {
+    let hwnd = platform::create_window("ScrcpyGUI", MIN_W as i32, MIN_H as i32);
+    platform::set_min_logical(MIN_W as i32, MIN_H as i32);
+    let scale = platform::dpi_scale(hwnd);
+    let (cw, ch) = platform::client_size(hwnd);
+    let canvas = platform::make_back(hwnd, cw, ch);
+    let mut app = App::new(hwnd, canvas, scale);
+    #[cfg(feature = "demo")]
+    app.demo();
+    platform::set_icons(hwnd, platform::make_icon(&logo::icon_pixels(32), 32), platform::make_icon(&logo::icon_pixels(16), 16));
+    platform::show(hwnd);
+    unsafe { timeBeginPeriod(1) };
+
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    let mut next_frame = 0.0f64;
+    let mut last_theme_poll = 0.0f64;
+    let mut dirty = true;
+    let mut quit = false;
+    while !quit {
+        unsafe {
+            while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                if msg.message == 0x0012 {
+                    quit = true;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if quit {
+            break;
+        }
+        let now = now_ms();
+        let inputs = platform::drain();
+        if inputs.iter().any(|i| matches!(i, Input::Resized | Input::Dpi)) {
+            let (w, h) = platform::client_size(hwnd);
+            let sc = platform::dpi_scale(hwnd);
+            platform::set_scale(sc);
+            app.ui.text.scale = sc;
+            let canvas = platform::make_back(hwnd, w, h);
+            app.r.reset(canvas, sc);
+            dirty = true;
+        }
+        if !inputs.is_empty() {
+            dirty = true;
+        }
+        let had_msgs = app.process_msgs();
+        dirty |= had_msgs;
+        app.ui.now = now;
+        app.handle_inputs(inputs, now);
+        if app.st.mode == theme::ThemeMode::Auto && now - last_theme_poll > 1500.0 {
+            last_theme_poll = now;
+            let dark = sysdark::is_dark();
+            if dark != app.ui.pal.dark {
+                app.rebuild_palette();
+                dirty = true;
+            }
+        }
+        let due = app.ui.next_wake.is_some_and(|t| t <= now);
+        if (dirty || app.ui.animating || due) && now >= next_frame {
+            let (cw, ch) = (app.r.canvas.w, app.r.canvas.h);
+            if cw > 8 && ch > 8 {
+                if let Some(a) = app.frame(now) {
+                    platform::present(hwnd, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
+                }
+            }
+            dirty = false;
+            next_frame = now + 15.0;
+        }
+        let now = now_ms();
+        let timeout = if dirty || app.ui.animating {
+            (next_frame - now).max(0.0).ceil() as u32
+        } else if let Some(t) = app.ui.next_wake {
+            (t - now).max(0.0).ceil() as u32
+        } else if app.st.mode == theme::ThemeMode::Auto {
+            1500
+        } else {
+            0xFFFF_FFFF
+        };
+        let timeout = if app.st.mode == theme::ThemeMode::Auto { timeout.min(1500) } else { timeout };
+        unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    }
+    app.engine.shutdown();
+    unsafe { timeEndPeriod(1) };
+}

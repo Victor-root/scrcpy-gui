@@ -1,0 +1,19 @@
+[package]
+name = "scrcpy-gui"
+version = "4.0.1"
+edition = "2021"
+description = "ScrcpyGUI: the native Windows front end, drawn without any UI library"
+
+[dependencies]
+scrcpy-engine = { path = "../engine" }
+tokio = { version = "1.49.0", features = ["rt-multi-thread", "time"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[features]
+perf = []
+demo = []

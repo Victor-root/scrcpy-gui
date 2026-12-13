@@ -1,0 +1,336 @@
+//! What a frame is made of: an ordered list of draw commands, compared with the
+//! previous frame so that only the changed region is repainted.
+
+use crate::gfx::icons::{Icon, IconCache};
+use crate::gfx::text::{Font, Text};
+use crate::gfx::{Canvas, Color, IRect, RectF};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub enum Cmd {
+    Fill { r: RectF, rad: f32, c: Color },
+    Stroke { r: RectF, rad: f32, w: f32, c: Color },
+    Shadow { r: RectF, rad: f32, blur: f32, c: Color },
+    Text { x: f32, y: f32, s: String, f: Font, c: Color, sp: f32 },
+    Icon { icon: Icon, x: f32, y: f32, size: f32, c: Color, rot: u8 },
+    Clip(RectF),
+    Unclip,
+    Backdrop { t: f32 },
+}
+
+pub struct Item {
+    pub cmd: Cmd,
+    pub bounds: RectF,
+    hash: u64,
+}
+
+fn mix(h: &mut u64, v: u64) {
+    *h ^= v;
+    *h = h.wrapping_mul(0x100000001b3);
+}
+
+fn hf(h: &mut u64, v: f32) {
+    mix(h, v.to_bits() as u64);
+}
+
+fn hc(h: &mut u64, c: Color) {
+    mix(h, (c.r as u64) << 24 | (c.g as u64) << 16 | (c.b as u64) << 8 | c.a as u64);
+}
+
+fn hr(h: &mut u64, r: &RectF) {
+    hf(h, r.x);
+    hf(h, r.y);
+    hf(h, r.w);
+    hf(h, r.h);
+}
+
+impl Cmd {
+    fn hash(&self, bounds: &RectF) -> u64 {
+        let mut h = 0xcbf29ce484222325u64;
+        hr(&mut h, bounds);
+        match self {
+            Cmd::Fill { r, rad, c } => {
+                mix(&mut h, 1);
+                hr(&mut h, r);
+                hf(&mut h, *rad);
+                hc(&mut h, *c);
+            }
+            Cmd::Stroke { r, rad, w, c } => {
+                mix(&mut h, 2);
+                hr(&mut h, r);
+                hf(&mut h, *rad);
+                hf(&mut h, *w);
+                hc(&mut h, *c);
+            }
+            Cmd::Shadow { r, rad, blur, c } => {
+                mix(&mut h, 3);
+                hr(&mut h, r);
+                hf(&mut h, *rad);
+                hf(&mut h, *blur);
+                hc(&mut h, *c);
+            }
+            Cmd::Text { x, y, s, f, c, sp } => {
+                mix(&mut h, 4);
+                hf(&mut h, *x);
+                hf(&mut h, *y);
+                for b in s.bytes() {
+                    mix(&mut h, b as u64);
+                }
+                mix(&mut h, f.weight as u64 | (f.size2 as u64) << 16 | (f.mono as u64) << 32);
+                hc(&mut h, *c);
+                hf(&mut h, *sp);
+            }
+            Cmd::Icon { icon, x, y, size, c, rot } => {
+                mix(&mut h, 5 + (*rot as u64) * 16);
+                mix(&mut h, *icon as u64);
+                hf(&mut h, *x);
+                hf(&mut h, *y);
+                hf(&mut h, *size);
+                hc(&mut h, *c);
+            }
+            Cmd::Clip(r) => {
+                mix(&mut h, 6);
+                hr(&mut h, r);
+            }
+            Cmd::Unclip => mix(&mut h, 7),
+            Cmd::Backdrop { t } => {
+                mix(&mut h, 8);
+                hf(&mut h, *t);
+            }
+        }
+        h
+    }
+}
+
+pub struct Scene {
+    pub items: Vec<Item>,
+    clips: Vec<RectF>,
+    pub window: RectF,
+}
+
+impl Scene {
+    pub fn new(window: RectF) -> Scene {
+        Scene { items: Vec::with_capacity(900), clips: vec![window], window }
+    }
+
+    fn push(&mut self, cmd: Cmd, bounds: RectF) {
+        let clip = *self.clips.last().unwrap();
+        let b = bounds.intersect(&clip);
+        let hash = cmd.hash(&b);
+        self.items.push(Item { cmd, bounds: b, hash });
+    }
+
+    pub fn fill(&mut self, r: RectF, rad: f32, c: Color) {
+        if c.a == 0 || r.is_empty() {
+            return;
+        }
+        self.push(Cmd::Fill { r, rad, c }, r.inset(-1.0));
+    }
+
+    pub fn stroke(&mut self, r: RectF, rad: f32, w: f32, c: Color) {
+        if c.a == 0 || r.is_empty() {
+            return;
+        }
+        self.push(Cmd::Stroke { r, rad, w, c }, r.inset(-1.0));
+    }
+
+    pub fn shadow(&mut self, r: RectF, rad: f32, blur: f32, c: Color) {
+        self.push(Cmd::Shadow { r, rad, blur, c }, r.inset(-blur - 1.0));
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, rad: f32, c: Color) {
+        self.fill(RectF::new(cx - rad, cy - rad, rad * 2.0, rad * 2.0), rad, c);
+    }
+
+    pub fn icon(&mut self, icon: Icon, cx: f32, cy: f32, size: f32, c: Color) {
+        self.icon_rot(icon, cx, cy, size, c, 0);
+    }
+
+    pub fn icon_rot(&mut self, icon: Icon, cx: f32, cy: f32, size: f32, c: Color, rot: u8) {
+        let r = RectF::new(cx - size / 2.0, cy - size / 2.0, size, size);
+        self.push(Cmd::Icon { icon, x: r.x, y: r.y, size, c, rot }, r.inset(-1.0));
+    }
+
+    /// Draws `s` with its left edge at `x` and its text line centred on `cy`.
+    pub fn text(&mut self, t: &mut Text, f: Font, s: &str, x: f32, cy: f32, c: Color, sp: f32) -> f32 {
+        let w = t.width(f, s, sp);
+        let asc = t.ascent(f);
+        let lh = t.line_height(f);
+        let y = cy - lh / 2.0 + asc;
+        self.push(Cmd::Text { x, y, s: s.to_string(), f, c, sp }, RectF::new(x - 1.0, cy - lh / 2.0 - 1.0, w + 2.0, lh + 2.0));
+        w
+    }
+
+    pub fn text_right(&mut self, t: &mut Text, f: Font, s: &str, right: f32, cy: f32, c: Color, sp: f32) -> f32 {
+        let w = t.width(f, s, sp);
+        self.text(t, f, s, right - w, cy, c, sp);
+        w
+    }
+
+    pub fn text_center(&mut self, t: &mut Text, f: Font, s: &str, cx: f32, cy: f32, c: Color, sp: f32) -> f32 {
+        let w = t.width(f, s, sp);
+        self.text(t, f, s, cx - w / 2.0, cy, c, sp);
+        w
+    }
+
+    pub fn clip(&mut self, r: RectF) {
+        let cur = *self.clips.last().unwrap();
+        let n = cur.intersect(&r);
+        self.clips.push(n);
+        self.items.push(Item { cmd: Cmd::Clip(n), bounds: RectF::default(), hash: Cmd::Clip(n).hash(&RectF::default()) });
+    }
+
+    pub fn unclip(&mut self) {
+        if self.clips.len() > 1 {
+            self.clips.pop();
+        }
+        self.items.push(Item { cmd: Cmd::Unclip, bounds: RectF::default(), hash: Cmd::Unclip.hash(&RectF::default()) });
+    }
+
+    pub fn backdrop(&mut self, t: f32) {
+        let w = self.window;
+        self.push(Cmd::Backdrop { t }, w);
+    }
+
+    pub fn current_clip(&self) -> RectF {
+        *self.clips.last().unwrap()
+    }
+
+    pub fn has_backdrop(&self) -> bool {
+        self.items.iter().any(|i| matches!(i.cmd, Cmd::Backdrop { .. }))
+    }
+}
+
+/// Union of every region where the two frames differ, or None when identical.
+pub fn changed(old: &[Item], new: &[Item]) -> Option<RectF> {
+    if old.len() == new.len() && old.iter().zip(new).all(|(a, b)| a.hash == b.hash) {
+        return None;
+    }
+    let mut pool: HashMap<u64, Vec<usize>> = HashMap::with_capacity(old.len());
+    for (i, it) in old.iter().enumerate() {
+        pool.entry(it.hash).or_default().push(i);
+    }
+    let mut dirty = RectF::default();
+    for it in new {
+        match pool.get_mut(&it.hash) {
+            Some(v) if !v.is_empty() => {
+                v.pop();
+            }
+            _ => dirty = dirty.union(&it.bounds),
+        }
+    }
+    for v in pool.values() {
+        for &i in v {
+            dirty = dirty.union(&old[i].bounds);
+        }
+    }
+    Some(dirty)
+}
+
+pub struct Renderer {
+    pub canvas: Canvas,
+    pub icons: IconCache,
+    pub scale: f32,
+    prev: Vec<Item>,
+    blurred: Option<Canvas>,
+    had_backdrop: bool,
+}
+
+impl Renderer {
+    pub fn new(canvas: Canvas, scale: f32) -> Renderer {
+        Renderer { canvas, icons: IconCache::new(), scale, prev: Vec::new(), blurred: None, had_backdrop: false }
+    }
+
+    pub fn force_full(&mut self) {
+        self.prev.clear();
+    }
+
+    pub fn reset(&mut self, canvas: Canvas, scale: f32) {
+        self.canvas = canvas;
+        self.scale = scale;
+        self.prev.clear();
+        self.blurred = None;
+        self.had_backdrop = false;
+    }
+
+    /// Repaints what changed since the last frame; returns the pixel region to present.
+    pub fn render(&mut self, scene: Scene, text: &mut Text, bg: Color) -> Option<IRect> {
+        let full = self.prev.is_empty();
+        let has_bd = scene.has_backdrop();
+        let mut dirty = if full { Some(scene.window) } else { changed(&self.prev, &scene.items) };
+        if has_bd && !self.had_backdrop {
+            self.blurred = None;
+            dirty = Some(scene.window);
+        }
+        if !has_bd {
+            self.blurred = None;
+        }
+        self.had_backdrop = has_bd;
+        let dirty = dirty?;
+        let area = IRect::from_rect(&dirty.inset(-1.0), self.scale).intersect(&IRect { x0: 0, y0: 0, x1: self.canvas.w, y1: self.canvas.h });
+        if area.is_empty() {
+            self.prev = scene.items;
+            return None;
+        }
+        self.paint(&scene, text, area, bg);
+        self.prev = scene.items;
+        Some(area)
+    }
+
+    fn paint(&mut self, scene: &Scene, text: &mut Text, area: IRect, bg: Color) {
+        let s = self.scale;
+        let mut stack: Vec<IRect> = vec![area];
+        self.canvas.set_clip(area);
+        self.canvas.fill_rect_clip(bg);
+        let area_f = RectF::new(area.x0 as f32 / s, area.y0 as f32 / s, (area.x1 - area.x0) as f32 / s, (area.y1 - area.y0) as f32 / s);
+        for it in &scene.items {
+            match &it.cmd {
+                Cmd::Clip(r) => {
+                    let ir = IRect::from_rect(r, s);
+                    let n = ir.intersect(stack.last().unwrap());
+                    stack.push(n);
+                    self.canvas.set_clip(n);
+                    continue;
+                }
+                Cmd::Unclip => {
+                    if stack.len() > 1 {
+                        stack.pop();
+                    }
+                    self.canvas.set_clip(*stack.last().unwrap());
+                    continue;
+                }
+                _ => {}
+            }
+            if !it.bounds.intersects(&area_f) || self.canvas.clip().is_empty() {
+                continue;
+            }
+            match &it.cmd {
+                Cmd::Fill { r, rad, c } => self.canvas.fill_rrect(scaled(r, s), rad * s, *c),
+                Cmd::Stroke { r, rad, w, c } => self.canvas.stroke_rrect(scaled(r, s), rad * s, w * s, *c),
+                Cmd::Shadow { r, rad, blur, c } => self.canvas.shadow(scaled(r, s), rad * s, blur * s, *c),
+                Cmd::Text { x, y, s: txt, f, c, sp } => text.draw(&mut self.canvas, *f, txt, x * s, y * s, *c, *sp),
+                Cmd::Icon { icon, x, y, size, c, rot } => {
+                    let px = (size * s).round() as i32;
+                    let m = self.icons.get(*icon, px, *rot);
+                    self.canvas.draw_mask(m, (x * s).round() as i32, (y * s).round() as i32, *c);
+                }
+                Cmd::Backdrop { t } => {
+                    if self.blurred.is_none() {
+                        let saved = self.canvas.clip();
+                        self.canvas.set_clip(IRect { x0: 0, y0: 0, x1: self.canvas.w, y1: self.canvas.h });
+                        self.blurred = Some(self.canvas.blurred_half((4.0 * s).round().max(2.0) as i32));
+                        self.canvas.set_clip(saved);
+                    }
+                    if let Some(b) = &self.blurred {
+                        self.canvas.draw_half_scaled(b, *t);
+                    }
+                }
+                Cmd::Clip(_) | Cmd::Unclip => {}
+            }
+        }
+    }
+}
+
+fn scaled(r: &RectF, s: f32) -> RectF {
+    RectF::new(r.x * s, r.y * s, r.w * s, r.h * s)
+}
