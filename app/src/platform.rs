@@ -356,13 +356,17 @@ pub fn present(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-/// Matches the title bar to the theme where Windows allows it.
+/// Matches the title bar to the theme where Windows allows it, or leaves
+/// Windows to paint its own accent colour when the user asked for that.
 pub fn style_frame(hwnd: HWND, dark: bool, caption: u32, text: u32) {
     unsafe {
         let d: i32 = dark as i32;
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const i32 as *const c_void, 4);
+        let accent = crate::sysdark::accent_on_title_bars();
+        if !accent {
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const i32 as *const c_void, 4);
+        }
         let bgr = |c: u32| (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
-        let (c, t) = (bgr(caption), bgr(text));
+        let (c, t) = if accent { (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT) } else { (bgr(caption), bgr(text)) };
         DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &c as *const u32 as *const c_void, 4);
         DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &c as *const u32 as *const c_void, 4);
         DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &t as *const u32 as *const c_void, 4);
