@@ -6,7 +6,7 @@ use crate::win32::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 
 #[derive(Clone, Debug)]
 pub enum Input {
@@ -28,6 +28,8 @@ pub const HK_SHOT: i32 = 1;
 pub const HK_CENTER: i32 = 2;
 pub const HK_DRAG: i32 = 3;
 
+pub static BUSY: AtomicBool = AtomicBool::new(false);
+pub static RESIZE_HOOK: AtomicUsize = AtomicUsize::new(0);
 pub static HWND_G: AtomicIsize = AtomicIsize::new(0);
 pub static CURSOR_KIND: AtomicU8 = AtomicU8::new(0);
 static SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f800000);
@@ -112,7 +114,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_SIZE => {
-            push(Input::Resized);
+            // Painting right away keeps the window alive while it is being dragged larger or smaller.
+            let hook = RESIZE_HOOK.load(Ordering::Relaxed);
+            if wp != 1 && hook != 0 && !BUSY.load(Ordering::Relaxed) {
+                let f: fn() = std::mem::transmute::<usize, fn()>(hook);
+                f();
+            } else {
+                push(Input::Resized);
+            }
             return 0;
         }
         WM_DPICHANGED => {

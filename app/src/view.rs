@@ -446,15 +446,18 @@ impl App {
 
         let col = (gw - 11.0 * 12.0) / 12.0;
         let span = |start: usize, n: usize, y: f32, h: f32| RectF::new(gx + start as f32 * (col + 12.0), y, n as f32 * col + (n as f32 - 1.0) * 12.0, h);
+        // Taller windows give the cards more room.
+        let extra = (win.h - 800.0).max(0.0);
+        let (ha, hb) = (266.0 + extra * 0.36, 210.0 + extra * 0.30);
         let ya = top + 46.0 + 12.0;
-        self.draw_video(span(0, 4, ya, 266.0));
-        self.draw_audio(span(4, 5, ya, 266.0));
-        self.draw_window(span(9, 3, ya, 266.0));
-        let yb = ya + 266.0 + 12.0;
-        self.draw_control(span(0, 4, yb, 210.0));
-        self.draw_mode(span(4, 5, yb, 210.0));
-        self.draw_net(span(9, 3, yb, 210.0));
-        let yk = yb + 210.0 + 12.0;
+        self.draw_video(span(0, 4, ya, ha));
+        self.draw_audio(span(4, 5, ya, ha));
+        self.draw_window(span(9, 3, ya, ha));
+        let yb = ya + ha + 12.0;
+        self.draw_control(span(0, 4, yb, hb));
+        self.draw_mode(span(4, 5, yb, hb));
+        self.draw_net(span(9, 3, yb, hb));
+        let yk = yb + hb + 12.0;
         let kh = (win.h - 16.0 - yk).max(150.0);
         self.draw_keys(RectF::new(gx, yk, gw, kh));
     }

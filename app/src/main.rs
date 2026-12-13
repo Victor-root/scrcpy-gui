@@ -22,8 +22,39 @@ use app::{App, MIN_H, MIN_W};
 use platform::Input;
 use win32::*;
 
+static mut APP: *mut App = std::ptr::null_mut();
+
+/// Rebuilds the pixel buffer for the new window size and paints it at once.
+fn resize_now() {
+    let hwnd = platform::hwnd();
+    let (w, h) = platform::client_size(hwnd);
+    if w <= 8 || h <= 8 {
+        return;
+    }
+    // SAFETY: only the interface thread calls this, and never while the app is already borrowed.
+    let app = unsafe { &mut *std::ptr::addr_of_mut!(APP) };
+    if app.is_null() {
+        return;
+    }
+    let app = unsafe { &mut **app };
+    platform::BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let sc = platform::dpi_scale(hwnd);
+    platform::set_scale(sc);
+    app.ui.text.scale = sc;
+    let canvas = platform::make_back(hwnd, w, h);
+    app.r.reset(canvas, sc);
+    if let Some(a) = app.frame(now_ms()) {
+        platform::present(hwnd, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
+    }
+    platform::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn main() {
-    let hwnd = platform::create_window("ScrcpyGUI", MIN_W as i32, MIN_H as i32);
+    #[cfg(feature = "demo")]
+    let (lw, lh) = std::env::var("SCRCPYGUI_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((MIN_W as i32, MIN_H as i32));
+    #[cfg(not(feature = "demo"))]
+    let (lw, lh) = (MIN_W as i32, MIN_H as i32);
+    let hwnd = platform::create_window("ScrcpyGUI", lw, lh);
     platform::set_min_logical(MIN_W as i32, MIN_H as i32);
     let scale = platform::dpi_scale(hwnd);
     let (cw, ch) = platform::client_size(hwnd);
@@ -33,7 +64,11 @@ fn main() {
     app.demo();
     platform::set_icons(hwnd, platform::make_icon(&logo::icon_pixels(32), 32), platform::make_icon(&logo::icon_pixels(16), 16));
     platform::show(hwnd);
-    unsafe { timeBeginPeriod(1) };
+    unsafe {
+        APP = &mut app;
+        timeBeginPeriod(1);
+    }
+    platform::RESIZE_HOOK.store(resize_now as fn() as usize, std::sync::atomic::Ordering::Relaxed);
     #[cfg(feature = "perf")]
     if let Ok(out) = std::env::var("SCRCPYGUI_BENCH") {
         bench::run(&mut app, hwnd, &out);
@@ -77,7 +112,9 @@ fn main() {
         let had_msgs = app.process_msgs();
         dirty |= had_msgs;
         app.ui.now = now;
+        platform::BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
         app.handle_inputs(inputs, now);
+        platform::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
         if app.st.mode == theme::ThemeMode::Auto && now - last_theme_poll > 1500.0 {
             last_theme_poll = now;
             let dark = sysdark::is_dark();
@@ -90,7 +127,10 @@ fn main() {
         if (dirty || app.ui.animating || due) && now >= next_frame {
             let (cw, ch) = (app.r.canvas.w, app.r.canvas.h);
             if cw > 8 && ch > 8 {
-                if let Some(a) = app.frame(now) {
+                platform::BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
+                let area = app.frame(now);
+                platform::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
+                if let Some(a) = area {
                     let t = now_ms();
                     platform::present(hwnd, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
                     #[cfg(feature = "perf")]

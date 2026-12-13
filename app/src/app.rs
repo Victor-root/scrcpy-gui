@@ -145,8 +145,22 @@ pub struct App {
     pub bg: Color,
 }
 
+static SETTINGS_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 pub fn prefs_path() -> std::path::PathBuf {
-    SettingsStore::default_path().with_file_name("ui.conf")
+    SETTINGS_PATH.get_or_init(SettingsStore::default_path).with_file_name("ui.conf")
+}
+
+/// Demo runs keep their own settings so that they never touch the real ones.
+#[cfg(feature = "demo")]
+fn demo_settings() -> Option<std::path::PathBuf> {
+    std::env::var("SCRCPYGUI_DEMO").ok()?;
+    let dir = std::env::temp_dir().join("scrcpygui-demo");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("settings.json");
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path.with_file_name("ui.conf"));
+    Some(path)
 }
 
 fn load_prefs() -> (ThemeMode, Color, Lang) {
@@ -193,9 +207,16 @@ pub fn system_is_dark() -> bool {
 impl App {
     pub fn new(hwnd: isize, canvas: crate::gfx::Canvas, scale: f32) -> App {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().expect("runtime");
+        #[cfg(feature = "demo")]
+        let settings_path = demo_settings();
+        #[cfg(not(feature = "demo"))]
+        let settings_path = None;
+        if let Some(p) = &settings_path {
+            let _ = SETTINGS_PATH.set(p.clone());
+        }
         let engine = {
             let _g = rt.enter();
-            let e = Engine::new(EngineOptions::default(), |ev| bridge::send(Msg::Event(ev)));
+            let e = Engine::new(EngineOptions { settings_path }, |ev| bridge::send(Msg::Event(ev)));
             e.start_monitoring();
             e
         };
@@ -817,13 +838,15 @@ impl App {
 
     fn on_key(&mut self, vk: u32, ctrl: bool, shift: bool) {
         use crate::win32::VK_ESCAPE;
-        if vk == VK_ESCAPE && self.ui.focus.is_none() {
+        if vk == VK_ESCAPE {
             if self.st.menu.is_some() {
                 self.st.menu = None;
             } else if self.st.pop {
                 self.st.pop = false;
             } else if self.st.modal_open {
                 self.close_modal();
+            } else {
+                self.ui.focus = None;
             }
             return;
         }
