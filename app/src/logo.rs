@@ -1,7 +1,6 @@
 //! The application logo, drawn from a handful of rounded rectangles.
 
 use crate::gfx::{Canvas, Color, RectF};
-use crate::scene::Scene;
 
 const TILE: u32 = 0x7b2ddc;
 const WHITE: u32 = 0xffffff;
@@ -17,13 +16,6 @@ fn shapes() -> [(RectF, f32, u32); 6] {
         (RectF::new(112.0, 112.0, 112.0, 92.0), 16.0, WHITE),
         (RectF::new(124.0, 130.0, 88.0, 62.0), 8.0, DEEP),
     ]
-}
-
-pub fn scene_logo(sc: &mut Scene, x: f32, y: f32, size: f32) {
-    let k = size / 256.0;
-    for (r, rad, c) in shapes() {
-        sc.fill(RectF::new(x + r.x * k, y + r.y * k, r.w * k, r.h * k), rad * k, Color::rgb(c));
-    }
 }
 
 /// Top-down BGRA pixels with straight alpha, for the window icon.

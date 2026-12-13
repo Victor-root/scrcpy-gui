@@ -8,7 +8,7 @@ use crate::gfx::{Color, RectF};
 use crate::i18n::S;
 use crate::theme::ACCENTS;
 use crate::ui::*;
-use crate::view::{parse_hex, BAR_H, F135S, F14S};
+use crate::view::{accent_button, parse_hex, BAR_H, F135S, F14S};
 
 impl App {
     // ---------------------------------------------------------------- console
@@ -168,9 +168,9 @@ impl App {
         let w = 372.0;
         let h = 244.0;
         let right = win.w - 14.0 - 38.0;
-        let r = RectF::new(right - w, BAR_H - 1.0, w, h);
+        let r = RectF::new(right - w, win.h - BAR_H + 1.0 - h, w, h);
         if self.ui.edge_down && !r.contains(self.ui.mouse.0, self.ui.mouse.1) && !self.ui.block {
-            let ab = RectF::new(right - 34.0, 9.0, 34.0, 34.0);
+            let ab = accent_button(win, right);
             if !ab.contains(self.ui.mouse.0, self.ui.mouse.1) {
                 self.st.pop = false;
                 return;
@@ -636,7 +636,7 @@ impl App {
     pub fn draw_toasts(&mut self, win: RectF) {
         let p = self.ui.pal;
         let now = self.ui.now;
-        let mut y = win.h - 18.0;
+        let mut y = win.h - BAR_H - 18.0;
         let toasts: Vec<(String, Icon, f64)> = self.st.toasts.iter().map(|t| (t.text.clone(), t.icon, t.born)).collect();
         for (text, icon, born) in toasts.iter().rev() {
             let age = (now - born) as f32;

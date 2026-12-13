@@ -12,6 +12,7 @@ use crate::ui::*;
 use scrcpy_engine::Device;
 
 pub const SIDE_W: f32 = 272.0;
+/// Height of the bottom bar.
 pub const BAR_H: f32 = 52.0;
 pub const F14S: Font = Font::ui(28, 600);
 pub const F135S: Font = Font::ui(27, 600);
@@ -97,29 +98,29 @@ impl App {
         platform::CURSOR_KIND.store(self.ui.cursor, std::sync::atomic::Ordering::Relaxed);
     }
 
-    // ---------------------------------------------------------------- title strip
+    // ---------------------------------------------------------------- bottom bar
 
     fn draw_bar(&mut self, win: RectF) {
         let p = self.ui.pal;
         let w = win.w;
-        self.ui.sc.fill(RectF::new(0.0, 0.0, w, BAR_H), 0.0, p.bar);
-        self.ui.sc.fill(RectF::new(0.0, BAR_H - 1.0, w, 1.0), 0.0, p.line);
-        crate::logo::scene_logo(&mut self.ui.sc, 16.0, 11.0, 30.0);
-        self.ui.label(F14S, "ScrcpyGUI", 56.0, 26.0, p.text);
+        let oy = win.h - BAR_H;
+        self.ui.sc.fill(RectF::new(0.0, oy, w, BAR_H), 0.0, p.bar);
+        self.ui.sc.fill(RectF::new(0.0, oy, w, 1.0), 0.0, p.line);
 
-        // The one action that matters, in the middle.
+        // The tools on the left, the one action that matters in the middle.
+        let left = self.draw_tool_chip(16.0, oy, true, true) + 8.0;
+        self.draw_tool_chip(left, oy, false, true);
         let bw = 196.0;
-        let br = RectF::new((w - bw) / 2.0, 8.0, bw, 36.0);
-        self.draw_primary_action(br);
+        self.draw_primary_action(RectF::new((w - bw) / 2.0, oy + 8.0, bw, 36.0));
 
         // Right group, laid out from the edge.
         let mut right = w - 14.0;
-        let gear = RectF::new(right - 34.0, 9.0, 34.0, 34.0);
+        let gear = RectF::new(right - 34.0, oy + 9.0, 34.0, 34.0);
         if self.ui.icon_button(hid("gear", 0), gear, Icon::Gear, true, false, self.ui.tr(S::Settings)) {
             self.open_modal(Modal::Settings);
         }
         right -= 38.0;
-        let ab = RectF::new(right - 34.0, 9.0, 34.0, 34.0);
+        let ab = accent_button(win, right);
         let id = hid("accentbtn", 0);
         let resp = self.ui.interact(id, ab);
         let hv = self.ui.anim(id ^ 1, resp.hover as u8 as f32, 20.0);
@@ -135,7 +136,7 @@ impl App {
             self.st.menu = None;
         }
         right -= 38.0;
-        let seg = RectF::new(right - 118.0, 12.0, 118.0, 28.0);
+        let seg = RectF::new(right - 118.0, oy + 12.0, 118.0, 28.0);
         let sel = match self.st.mode {
             ThemeMode::Light => 0,
             ThemeMode::Dark => 1,
@@ -151,18 +152,13 @@ impl App {
             let ir = RectF::new(seg.x + 2.0 + i as f32 * (seg.w - 4.0) / 3.0, seg.y, (seg.w - 4.0) / 3.0, seg.h);
             self.ui.tip(hid("themetip", i as u64), ir, self.ui.tr(*tip));
         }
-        right -= 126.0;
-        right -= 4.0;
-        self.ui.sc.fill(RectF::new(right + 2.0, 16.0, 1.0, 20.0), 0.0, p.line_strong);
-        right -= 12.0;
-        let right = self.draw_tool_chip(right, false) - 8.0;
-        self.draw_tool_chip(right, true);
     }
 
     /// A status chip for one tool: its state, and a click to install or update it.
-    fn draw_tool_chip(&mut self, right: f32, scrcpy: bool) -> f32 {
+    /// Drawn from `x` to the right when `from_left`, else ending at `x`; returns the far edge.
+    fn draw_tool_chip(&mut self, x: f32, oy: f32, scrcpy: bool, from_left: bool) -> f32 {
         let p = self.ui.pal;
-        let cy = 26.0;
+        let cy = oy + 26.0;
         let name = if scrcpy { "scrcpy" } else { "Gnirehtet" };
         let (found, checked, down, pct) = if scrcpy {
             let t = &self.st.scrcpy;
@@ -185,7 +181,7 @@ impl App {
         };
         let tw = self.ui.width(T12S, &text);
         let w = tw + 24.0 + if icon.is_some() || !warn { 15.0 } else { 0.0 };
-        let r = RectF::new(right - w, cy - 13.0, w, 26.0);
+        let r = RectF::new(if from_left { x } else { x - w }, cy - 13.0, w, 26.0);
         let id = hid("chip", scrcpy as u64);
         let resp = if click { self.ui.interact(id, r) } else { Resp { hover: false, down: false, clicked: false } };
         let hv = self.ui.anim(id ^ 1, resp.hover as u8 as f32, 20.0);
@@ -208,7 +204,11 @@ impl App {
         if resp.clicked {
             self.download(if scrcpy { DownloadKind::Scrcpy } else { DownloadKind::Gnirehtet });
         }
-        r.x
+        if from_left {
+            r.right()
+        } else {
+            r.x
+        }
     }
 
     fn draw_primary_action(&mut self, r: RectF) {
@@ -262,11 +262,12 @@ impl App {
     fn draw_sidebar(&mut self, win: RectF) {
         let p = self.ui.pal;
         let h = win.h;
-        self.ui.sc.fill(RectF::new(0.0, BAR_H, SIDE_W, h - BAR_H), 0.0, p.sidebar);
-        self.ui.sc.fill(RectF::new(SIDE_W - 1.0, BAR_H, 1.0, h - BAR_H), 0.0, p.line);
+        let h = h - BAR_H;
+        self.ui.sc.fill(RectF::new(0.0, 0.0, SIDE_W, h), 0.0, p.sidebar);
+        self.ui.sc.fill(RectF::new(SIDE_W - 1.0, 0.0, 1.0, h), 0.0, p.line);
         let x = 12.0;
         let w = SIDE_W - 24.0;
-        let mut y = BAR_H + 14.0;
+        let mut y = 14.0;
 
         let n = self.st.devices.devices.len();
         let title = if n > 0 { format!("{} \u{b7} {}", self.ui.tr(S::Devices), n) } else { self.ui.tr(S::Devices).to_string() };
@@ -403,7 +404,7 @@ impl App {
     fn draw_main(&mut self, win: RectF) {
         let gx = SIDE_W + 16.0;
         let gw = win.w - SIDE_W - 32.0;
-        let top = BAR_H + 14.0;
+        let top = 14.0;
         self.draw_head(RectF::new(gx, top, gw, 46.0));
 
         let col = (gw - 11.0 * 12.0) / 12.0;
@@ -420,7 +421,7 @@ impl App {
         self.draw_mode(span(4, 5, yb, hb));
         self.draw_net(span(9, 3, yb, hb));
         let yk = yb + hb + 12.0;
-        let kh = (win.h - 16.0 - yk).max(150.0);
+        let kh = (win.h - BAR_H - 16.0 - yk).max(150.0);
         self.draw_console(RectF::new(gx, yk, gw, kh), false);
     }
 
@@ -993,6 +994,11 @@ pub fn parse_hex(s: &str) -> Option<Color> {
         return None;
     }
     u32::from_str_radix(t, 16).ok().map(Color::rgb)
+}
+
+/// The accent swatch button's rectangle, shared with the popover that closes on it.
+pub fn accent_button(win: RectF, right: f32) -> RectF {
+    RectF::new(right - 34.0, win.h - BAR_H + 9.0, 34.0, 34.0)
 }
 
 #[cfg(test)]
