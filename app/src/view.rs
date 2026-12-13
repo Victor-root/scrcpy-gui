@@ -420,9 +420,9 @@ impl App {
 
         let col = (gw - 11.0 * 12.0) / 12.0;
         let span = |start: usize, n: usize, y: f32, h: f32| RectF::new(gx + start as f32 * (col + 12.0), y, n as f32 * col + (n as f32 - 1.0) * 12.0, h);
-        // Taller windows give the cards more room.
+        // Taller windows give most of the room to the console.
         let extra = (win.h - 800.0).max(0.0);
-        let (ha, hb) = (266.0 + extra * 0.36, 210.0 + extra * 0.30);
+        let (ha, hb) = (266.0 + extra * 0.1, 210.0 + extra * 0.08);
         let ya = top + 46.0 + 12.0;
         self.draw_video(span(0, 4, ya, ha));
         self.draw_audio(span(4, 5, ya, ha));
