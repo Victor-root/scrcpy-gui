@@ -292,6 +292,7 @@ impl App {
         let slide = (1.0 - t) * 10.0;
         let r = RectF::new((win.w - mw) / 2.0, (win.h - mh) / 2.0 + slide, mw, mh);
         self.ui.sc.backdrop(t, p.scrim);
+        self.ui.sc.alpha = t;
         if self.ui.edge_down && !self.ui.block && !r.contains(self.ui.mouse.0, self.ui.mouse.1) && open {
             self.close_modal();
         }

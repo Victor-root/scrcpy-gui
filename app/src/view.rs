@@ -88,6 +88,7 @@ impl App {
         self.ui.block = self.st.menu.is_some();
         self.draw_accent_pop(win);
         self.draw_modal(win);
+        self.ui.sc.alpha = 1.0;
         self.ui.block = false;
         self.draw_menu(win);
         self.draw_toasts(win);

@@ -107,11 +107,13 @@ pub struct Scene {
     pub items: Vec<Item>,
     clips: Vec<RectF>,
     pub window: RectF,
+    /// Multiplies the opacity of everything drawn from now on, for fading layers.
+    pub alpha: f32,
 }
 
 impl Scene {
     pub fn new(window: RectF) -> Scene {
-        Scene { items: Vec::with_capacity(900), clips: vec![window], window }
+        Scene { items: Vec::with_capacity(900), clips: vec![window], window, alpha: 1.0 }
     }
 
     fn push(&mut self, cmd: Cmd, bounds: RectF) {
@@ -122,6 +124,7 @@ impl Scene {
     }
 
     pub fn fill(&mut self, r: RectF, rad: f32, c: Color) {
+        let c = c.alpha(self.alpha);
         if c.a == 0 || r.is_empty() {
             return;
         }
@@ -129,6 +132,7 @@ impl Scene {
     }
 
     pub fn stroke(&mut self, r: RectF, rad: f32, w: f32, c: Color) {
+        let c = c.alpha(self.alpha);
         if c.a == 0 || r.is_empty() {
             return;
         }
@@ -136,6 +140,7 @@ impl Scene {
     }
 
     pub fn shadow(&mut self, r: RectF, rad: f32, blur: f32, c: Color) {
+        let c = c.alpha(self.alpha);
         self.push(Cmd::Shadow { r, rad, blur, c }, r.inset(-blur - 1.0));
     }
 
@@ -148,13 +153,14 @@ impl Scene {
     }
 
     pub fn icon_rot(&mut self, icon: Icon, cx: f32, cy: f32, size: f32, c: Color, rot: u8) {
-        let r = RectF::new(cx - size / 2.0, cy - size / 2.0, size, size);
+        let (r, c) = (RectF::new(cx - size / 2.0, cy - size / 2.0, size, size), c.alpha(self.alpha));
         self.push(Cmd::Icon { icon, x: r.x, y: r.y, size, c, rot }, r.inset(-1.0));
     }
 
     /// Draws `s` with its left edge at `x` and its text line centred on `cy`.
     pub fn text(&mut self, t: &mut Text, f: Font, s: &str, pos: (f32, f32), c: Color, sp: f32) -> f32 {
         let (x, cy) = pos;
+        let c = c.alpha(self.alpha);
         let w = t.width(f, s, sp);
         let asc = t.ascent(f);
         let lh = t.line_height(f);
