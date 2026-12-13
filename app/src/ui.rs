@@ -393,9 +393,8 @@ impl Ui {
         resp.clicked && enabled
     }
 
-    pub fn switch(&mut self, id: Id, r: RectF, on: bool, enabled: bool) -> bool {
+    pub fn switch(&mut self, id: Id, r: RectF, on: bool, enabled: bool) {
         let p = self.pal;
-        let hover = enabled && self.hover_rect(r);
         let t = self.anim(id ^ 3, on as u8 as f32, 22.0);
         let off_bg = p.surface3;
         let on_bg = if enabled { p.accent } else { p.accent_dis };
@@ -404,10 +403,8 @@ impl Ui {
         if t < 0.98 {
             self.sc.stroke(tr, 10.0, 1.0, (if enabled { p.line_strong } else { p.line }).alpha(1.0 - t));
         }
-        let _ = hover;
         let kx = tr.x + 10.0 + 14.0 * t;
         self.sc.circle(kx, tr.cy(), 8.0, if enabled { Color::rgb(0xffffff) } else { p.surface2 });
-        false
     }
 
     /// A row that toggles on click anywhere along it, with its label and a switch at the right.

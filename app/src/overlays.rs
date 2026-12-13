@@ -220,7 +220,6 @@ impl App {
         // Hue bar.
         let hb = RectF::new(x, y + 22.0, iw, 10.0);
         let steps = 86;
-        let sw = iw / steps as f32;
         let (cur_h, cur_s, cur_l) = self.st.accent.to_hsl();
         self.ui.sc.circle(hb.x + 5.0, hb.cy(), 5.0, Color::from_hsl(0.0, 0.8, 0.55));
         self.ui.sc.circle(hb.right() - 5.0, hb.cy(), 5.0, Color::from_hsl(360.0, 0.8, 0.55));
@@ -229,7 +228,6 @@ impl App {
             let sx = hb.x + 5.0 + (iw - 10.0) * i as f32 / steps as f32;
             self.ui.sc.fill(RectF::new(sx, hb.y, (iw - 10.0) / steps as f32 + 0.6, hb.h), 0.0, Color::from_hsl(hue, 0.8, 0.52));
         }
-        let _ = sw;
         let hit = RectF::new(hb.x, hb.y - 6.0, hb.w, hb.h + 12.0);
         let hid_ = hid("huebar", 0);
         let hover = self.ui.hover_rect(hit);
@@ -552,13 +550,10 @@ impl App {
         let below = m.anchor.bottom() + 6.0 + h < win.h - 4.0;
         let y = if below { m.anchor.bottom() + 6.0 } else { m.anchor.y - h - 6.0 };
         let r = RectF::new(x, y, w, h);
-        let anchor = m.anchor;
         let items = m.items.clone();
         let selected = m.selected;
         let target = m.target;
         let mut hot = m.hot;
-        let t = self.ui.anim(hid("menuopen", 0), 1.0, 30.0);
-        let _ = t;
         self.ui.sc.shadow(r.offset(0.0, 8.0), 12.0, 22.0, p.shadow);
         self.ui.sc.fill(r, 12.0, p.surface);
         self.ui.sc.stroke(r, 12.0, 1.0, p.line_strong);
@@ -586,13 +581,9 @@ impl App {
         if let Some(v) = chosen {
             self.apply_menu(target, &v);
             self.st.menu = None;
-            self.ui.snap(hid("menuopen", 0), 0.0);
         } else if self.ui.edge_down && !r.contains(self.ui.mouse.0, self.ui.mouse.1) {
-            let _ = anchor;
             self.st.menu = None;
-            self.ui.snap(hid("menuopen", 0), 0.0);
         }
-        let _ = Color::rgb(0);
     }
 
     pub fn draw_toasts(&mut self, win: RectF) {

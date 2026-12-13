@@ -380,6 +380,7 @@ extern "system" {
     pub fn GetForegroundWindow() -> HWND;
     pub fn GetCursorPos(pt: *mut POINT) -> BOOL;
     pub fn ScreenToClient(hwnd: HWND, pt: *mut POINT) -> BOOL;
+    pub fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, kind: u32) -> i32;
     pub fn GetWindowPlacement(hwnd: HWND, wp: *mut WINDOWPLACEMENT) -> BOOL;
     pub fn SetWindowPlacement(hwnd: HWND, wp: *const WINDOWPLACEMENT) -> BOOL;
     pub fn AdjustWindowRectExForDpi(r: *mut RECT, style: u32, menu: BOOL, ex: u32, dpi: u32) -> BOOL;

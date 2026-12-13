@@ -36,8 +36,7 @@ impl Col {
     }
 }
 
-pub fn res_name(r: u32, lang: Lang) -> String {
-    let _ = lang;
+pub fn res_name(r: u32) -> String {
     match r {
         3840 => "2160p (4K)".into(),
         2560 => "1440p (2K)".into(),
@@ -684,7 +683,6 @@ impl App {
         if self.ui.button(hid("browse_rec", 0), br, self.ui.tr(S::Browse), None, Kind::Default, rec) {
             self.pick_folder(Pick::RecordFolder);
         }
-        let _ = row;
     }
 
     fn draw_window(&mut self, r: RectF) {
@@ -822,7 +820,6 @@ impl App {
             _ => {
                 self.ui.card_header(r, Icon::Cast, self.ui.tr(S::Display));
                 let mut c = Col::new(inner_x, r.y + 42.0, inner_w, 10.0);
-                let half = (inner_w - 12.0) / 2.0;
                 let f = c.take(56.0);
                 self.ui.label(T12, self.ui.tr(S::MaxSize), f.x, f.y + 8.0, p.text2);
                 let val = self.menu_label(MenuTarget::Res);
@@ -831,7 +828,6 @@ impl App {
                 self.ui.label(T12, self.ui.tr(S::Rotation), f.x, f.y + 8.0, p.text2);
                 let val = self.menu_label(MenuTarget::Rotation);
                 self.select("rotation", RectF::new(f.x, f.y + 24.0, f.w, 32.0), "", &val, MenuTarget::Rotation, true);
-                let _ = half;
             }
         }
     }
@@ -952,7 +948,7 @@ impl App {
             MenuTarget::AudioCodec => vec![("auto".into(), tr(S::Auto)), ("opus".into(), "Opus".into()), ("aac".into(), "AAC".into()), ("flac".into(), "FLAC".into()), ("raw".into(), "Raw".into())],
             MenuTarget::Res => {
                 let mut v = vec![("0".to_string(), tr(S::Original))];
-                v.extend(RES_STEPS.iter().map(|r| (r.to_string(), res_name(*r, lang))));
+                v.extend(RES_STEPS.iter().map(|r| (r.to_string(), res_name(*r))));
                 v
             }
             MenuTarget::ResCam => {
@@ -1047,7 +1043,7 @@ mod tests {
 
     #[test]
     fn resolutions_are_named_the_way_people_say_them() {
-        assert_eq!(res_name(1920, Lang::En), "1080p (Full HD)");
-        assert_eq!(res_name(3840, Lang::Fr), "2160p (4K)");
+        assert_eq!(res_name(1920), "1080p (Full HD)");
+        assert_eq!(res_name(3840), "2160p (4K)");
     }
 }

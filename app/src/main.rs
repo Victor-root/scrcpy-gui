@@ -50,6 +50,12 @@ fn resize_now() {
 }
 
 fn main() {
+    // With no console, a failure would otherwise leave nothing but a vanished window.
+    std::panic::set_hook(Box::new(|info| {
+        let text = wide(&format!("ScrcpyGUI stopped unexpectedly.\n\n{}", info));
+        let caption = wide("ScrcpyGUI");
+        unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), 0x10) };
+    }));
     #[cfg(feature = "demo")]
     let (lw, lh) = std::env::var("SCRCPYGUI_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((MIN_W as i32, MIN_H as i32));
     #[cfg(not(feature = "demo"))]
@@ -83,8 +89,6 @@ fn main() {
     let mut last_theme_poll = 0.0f64;
     let mut dirty = true;
     let mut quit = false;
-    #[cfg(feature = "perf")]
-    let mut perf: Vec<String> = Vec::new();
     while !quit {
         unsafe {
             while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
@@ -134,20 +138,7 @@ fn main() {
                 let area = app.frame(now);
                 platform::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
                 if let Some(a) = area {
-                    let t = now_ms();
                     platform::present(hwnd, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
-                    #[cfg(feature = "perf")]
-                    {
-                        perf.push(format!("{:.1},{:.2},{:.2},{:.2},{},{}\n", now, app.st.build_ms, app.st.render_ms, now_ms() - t, a.x1 - a.x0, a.y1 - a.y0));
-                        if perf.len() >= 10 {
-                            use std::io::Write;
-                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::var("SCRCPYGUI_PERF").unwrap_or_else(|_| "perf.csv".into())) {
-                                let _ = f.write_all(perf.concat().as_bytes());
-                            }
-                            perf.clear();
-                        }
-                    }
-                    let _ = t;
                 }
             }
             dirty = false;

@@ -128,8 +128,6 @@ pub struct State {
     pub digit_fields: HashSet<Id>,
     pub dialog_open: bool,
     pub hotkeys: [bool; 3],
-    pub build_ms: f32,
-    pub render_ms: f32,
     #[cfg(feature = "demo")]
     pub demo: bool,
 }
@@ -278,8 +276,6 @@ impl App {
             digit_fields: HashSet::new(),
             dialog_open: false,
             hotkeys: [false; 3],
-            build_ms: 0.0,
-            render_ms: 0.0,
             #[cfg(feature = "demo")]
             demo: false,
         };
@@ -603,12 +599,8 @@ impl App {
         let dt = ((now - self.last_frame) / 1000.0).clamp(0.0, 0.05) as f32;
         self.last_frame = now;
         self.build(now, dt);
-        let built = crate::win32::now_ms();
         let scene = std::mem::replace(&mut self.ui.sc, crate::scene::Scene::new(RectF::default()));
-        let area = self.r.render(scene, &mut self.ui.text, self.bg);
-        self.st.build_ms = (built - now) as f32;
-        self.st.render_ms = (crate::win32::now_ms() - built) as f32;
-        area
+        self.r.render(scene, &mut self.ui.text, self.bg)
     }
 
     fn on_msg(&mut self, m: Msg) {

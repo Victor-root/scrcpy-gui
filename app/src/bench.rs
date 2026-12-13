@@ -32,8 +32,7 @@ fn idle(app: &mut App, hwnd: isize, clock: &mut f64, frames: usize, st: &mut Sta
 pub fn run(app: &mut App, hwnd: isize, out: &str) {
     let mut clock = 10_000.0;
     let mut report = String::new();
-    let (w, h) = (app.r.canvas.w as f32 / app.r.scale, app.r.canvas.h as f32 / app.r.scale);
-    let _ = h;
+    let w = app.r.canvas.w as f32 / app.r.scale;
     let mut all: Vec<Stats> = Vec::new();
     let mut scenario = |name: &'static str, f: &mut dyn FnMut(&mut App, &mut f64, &mut Stats)| {
         let mut st = Stats { name, times: Vec::new(), areas: Vec::new() };
@@ -110,6 +109,30 @@ pub fn run(app: &mut App, hwnd: isize, out: &str) {
         idle(a, hwnd, c, 60, s);
         a.st.syncing = false;
         idle(a, hwnd, c, 5, s);
+    });
+    scenario("random input", &mut |a, c, s| {
+        let mut seed: u64 = 0x2545F4914F6CDD1D;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let keys = [0x08u32, 0x0D, 0x1B, 0x25, 0x27, 0x2E, 0x24, 0x23, 0x26, 0x28, 0x41, 0x43, 0x56, 0x58];
+        for _ in 0..6000 {
+            let (x, y) = ((rnd() % 1300) as f32, (rnd() % 820) as f32);
+            let input = match rnd() % 9 {
+                0 | 1 => vec![Input::Move(x, y)],
+                2 | 3 => vec![Input::Move(x, y), Input::Down(x, y), Input::Up(x, y)],
+                4 => vec![Input::Move(x, y), Input::Down(x, y)],
+                5 => vec![Input::Move(x, y), Input::Up(x, y)],
+                6 => vec![Input::Key(keys[(rnd() % keys.len() as u64) as usize], rnd() % 4 == 0, rnd() % 4 == 0)],
+                7 => vec![Input::Char(char::from_u32(0x20 + (rnd() % 200) as u32).unwrap_or('a'))],
+                _ => vec![Input::Wheel(if rnd() % 2 == 0 { 1.0 } else { -1.0 }, x, y)],
+            };
+            step(a, hwnd, c, input, s);
+        }
+        a.st.modal = None;
     });
     for st in all.iter() {
         let mut t = st.times.clone();
