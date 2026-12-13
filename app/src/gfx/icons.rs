@@ -56,6 +56,7 @@ pub enum Icon {
     Rotate,
     Clipboard,
     ScreenOff,
+    Clock,
 }
 
 pub const ALL: &[Icon] = &[
@@ -109,6 +110,7 @@ pub const ALL: &[Icon] = &[
     Icon::Rotate,
     Icon::Clipboard,
     Icon::ScreenOff,
+    Icon::Clock,
 ];
 
 /// `p` stroked path, `f` filled path, `r` stroked rounded rect, `R` filled rounded rect,
@@ -165,6 +167,7 @@ fn spec(i: Icon) -> &'static [(char, &'static str)] {
         Power => &[('p', "M12 3v8M7 6.2a8 8 0 1 0 10 0")],
         Rotate => &[('p', "M20 12a8 8 0 1 1-2.6-5.9M20 4v4.5h-4.5")],
         Clipboard => &[('r', "5 4.5 14 16.5 2.5"), ('p', "M9 4.5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v.5")],
+        Clock => &[('c', "12 12 9"), ('p', "M12 7v5l3 2")],
         ScreenOff => &[('r', "3 4 18 12 2"), ('p', "M8 20h8M12 16v4M4 3l16 16")],
     }
 }

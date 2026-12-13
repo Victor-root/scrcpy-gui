@@ -426,29 +426,32 @@ impl App {
         }
     }
 
-    fn wifi_body(&mut self, b: RectF, r: RectF) {
+    fn wifi_body(&mut self, b: RectF, _r: RectF) {
         let p = self.ui.pal;
-        let mut y = b.y;
-        let items = [(None, self.ui.tr(S::TabConnect)), (None, self.ui.tr(S::TabPair))];
-        if let Some(i) = self.ui.seg(hid("wifitabs", 0), RectF::new(b.x, y, b.w, 34.0), &items, self.st.wifi_tab, true, false) {
-            self.st.wifi_tab = i;
-            self.st.wifi_result = None;
+        let busy = self.st.wifi_busy;
+        if busy {
+            self.ui.animating = true;
         }
-        y += 34.0 + 14.0;
-        if self.st.wifi_tab == 0 {
-            let id = hid("wifiaddr", 0);
-            let fr = RectF::new(b.x, y, b.w, 34.0);
-            self.ui.text_field(id, fr, "192.168.1.20:5555", Some(Icon::Link), M12, FieldMode::Normal);
-            if self.st.wifi_busy {
-                self.ui.animating = true;
-            }
-            y += 34.0 + 10.0;
-            y = self.wifi_result_box(b, y);
-            self.ui.caption(self.ui.tr(S::Recent), b.x, y + 7.0);
-            y += 22.0;
-            let recents: Vec<String> = self.st.settings.recent_connections.iter().take(4).cloned().collect();
-            let list_h = (recents.len().max(1)) as f32 * 36.0;
-            self.ui.sc.stroke(RectF::new(b.x, y, b.w, list_h), 12.0, 1.0, p.line);
+        let btn_w = 112.0;
+        let mut y = b.y;
+
+        self.ui.caption(self.ui.tr(S::SecConnect), b.x, y + 7.0);
+        y += 22.0;
+        let id = hid("wifiaddr", 0);
+        self.ui.text_field(id, RectF::new(b.x, y, b.w - btn_w - 8.0, 34.0), "192.168.1.20:5555", Some(Icon::Wifi), M12, FieldMode::Normal);
+        let enabled = !busy && !self.ui.field_text(id).trim().is_empty();
+        let label = if busy { self.ui.tr(S::Connecting) } else { self.ui.tr(S::Connect) };
+        let go = self.ui.button(hid("wificonnect", 0), RectF::new(b.right() - btn_w, y, btn_w, 34.0), label, None, Kind::Primary, enabled);
+        if go || (self.ui.submitted.contains(&id) && enabled) {
+            let a = self.ui.field_text(id).to_string();
+            self.connect(a);
+        }
+        y += 34.0 + 12.0;
+
+        let recents: Vec<String> = self.st.settings.recent_connections.iter().take(3).cloned().collect();
+        if !recents.is_empty() {
+            let list = RectF::new(b.x, y, b.w, recents.len() as f32 * 36.0);
+            self.ui.sc.stroke(list, 12.0, 1.0, p.line);
             for (i, a) in recents.iter().enumerate() {
                 let row = RectF::new(b.x, y + i as f32 * 36.0, b.w, 36.0);
                 let rid = hid("recent", i as u64);
@@ -460,58 +463,42 @@ impl App {
                 if hv > 0.0 {
                     self.ui.sc.fill(row.inset_xy(1.0, 1.0), 8.0, p.surface2.alpha(hv));
                 }
-                self.ui.sc.icon(Icon::Wifi, row.x + 22.0, row.cy(), 14.0, p.text3);
+                self.ui.sc.icon(Icon::Clock, row.x + 22.0, row.cy(), 14.0, p.text3);
                 self.ui.label(M12, a, row.x + 38.0, row.cy(), p.text);
                 let br = RectF::new(row.right() - 8.0 - 76.0, row.cy() - 13.0, 76.0, 26.0);
-                if self.ui.button(hid("recentgo", i as u64), br, self.ui.tr(S::Connect), None, Kind::Default, true) {
+                if self.ui.button(hid("recentgo", i as u64), br, self.ui.tr(S::Connect), None, Kind::Default, !busy) {
                     self.ui.set_field(id, a);
                     self.connect(a.clone());
                 }
             }
-            if recents.is_empty() {
-                self.ui.label_center(T12, self.ui.tr(S::NoRecents), b.cx(), y + 18.0, p.text3);
-            }
-            let by = r.bottom() - 14.0 - 34.0;
-            let (lab, busy) = (self.ui.tr(S::Connect), self.st.wifi_busy);
-            let enabled = !busy && !self.ui.field_text(id).trim().is_empty();
-            let btn = RectF::new(b.right() - 110.0, by, 110.0, 34.0);
-            let go = self.ui.button(hid("wificonnect", 0), btn, if busy { self.ui.tr(S::Connecting) } else { lab }, None, Kind::Primary, enabled);
-            if go || (self.ui.submitted.contains(&id) && enabled) {
-                let a = self.ui.field_text(id).to_string();
-                self.connect(a);
-            }
-        } else {
-            let ida = hid("pairaddr", 0);
-            let idc = hid("paircode", 0);
-            self.st.digit_fields.insert(idc);
-            let fa = RectF::new(b.x, y, b.w * 0.6 - 5.0, 34.0);
-            let fc = RectF::new(b.x + b.w * 0.6 + 5.0, y, b.w * 0.4 - 5.0, 34.0);
-            self.ui.text_field(ida, fa, "192.168.1.20:41233", Some(Icon::Link), M12, FieldMode::Normal);
-            self.ui.text_field(idc, fc, "123456", None, M12, FieldMode::Normal);
-            y += 34.0 + 12.0;
-            let lines = self.ui.text.wrap(T125, self.ui.tr(S::PairHint), b.w - 40.0);
-            let bh = lines.len() as f32 * 18.0 + 22.0;
-            let hb = RectF::new(b.x, y, b.w, bh);
-            self.ui.sc.fill(hb, 11.0, p.surface2);
-            self.ui.sc.stroke(hb, 11.0, 1.0, p.line);
-            self.ui.sc.icon(Icon::Info, hb.x + 20.0, hb.y + 20.0, 14.0, p.accent_ink);
-            for (i, l) in lines.iter().enumerate() {
-                self.ui.label(T125, l, hb.x + 36.0, hb.y + 20.0 + i as f32 * 18.0, p.text);
-            }
-            y += bh + 10.0;
-            self.wifi_result_box(b, y);
-            let by = r.bottom() - 14.0 - 34.0;
-            let busy = self.st.wifi_busy;
-            let code = self.ui.field_text(idc).trim().len();
-            let enabled = !busy && code == 6 && !self.ui.field_text(ida).trim().is_empty();
-            let btn = RectF::new(b.right() - 110.0, by, 110.0, 34.0);
-            let lab = if busy { self.ui.tr(S::Connecting) } else { self.ui.tr(S::Pair) };
-            let go = self.ui.button(hid("wifipair", 0), btn, lab, None, Kind::Primary, enabled);
-            if go || (self.ui.submitted.contains(&idc) && enabled) {
-                let (a, c) = (self.ui.field_text(ida).to_string(), self.ui.field_text(idc).to_string());
-                self.pair(a, c);
-            }
+            y += list.h + 12.0;
         }
+
+        self.ui.sc.fill(RectF::new(b.x, y + 4.0, b.w, 1.0), 0.0, p.line);
+        y += 18.0;
+        self.ui.caption(self.ui.tr(S::SecPair), b.x, y + 7.0);
+        y += 22.0;
+        let lines = self.ui.text.wrap(T12, self.ui.tr(S::PairHint), b.w);
+        for l in &lines {
+            self.ui.label(T12, l, b.x, y + 8.0, p.text3);
+            y += 17.0;
+        }
+        y += 8.0;
+        let (ida, idc) = (hid("pairaddr", 0), hid("paircode", 0));
+        self.st.digit_fields.insert(idc);
+        let code_w = 120.0;
+        let addr_w = b.w - code_w - btn_w - 16.0;
+        self.ui.text_field(ida, RectF::new(b.x, y, addr_w, 34.0), "192.168.1.20:41233", Some(Icon::Link), M12, FieldMode::Normal);
+        self.ui.text_field(idc, RectF::new(b.x + addr_w + 8.0, y, code_w, 34.0), "123456", None, M12, FieldMode::Normal);
+        let enabled = !busy && self.ui.field_text(idc).trim().len() == 6 && !self.ui.field_text(ida).trim().is_empty();
+        let label = if busy { self.ui.tr(S::Connecting) } else { self.ui.tr(S::Pair) };
+        let go = self.ui.button(hid("wifipair", 0), RectF::new(b.right() - btn_w, y, btn_w, 34.0), label, None, Kind::Default, enabled);
+        if go || (self.ui.submitted.contains(&idc) && enabled) {
+            let (a, c) = (self.ui.field_text(ida).to_string(), self.ui.field_text(idc).to_string());
+            self.pair(a, c);
+        }
+        y += 34.0 + 14.0;
+        self.wifi_result_box(b, y);
     }
 
     fn wifi_result_box(&mut self, b: RectF, y: f32) -> f32 {
@@ -641,7 +628,7 @@ fn rewrap(lv: &mut LogView, entries: &[LogEntry], max_w: f32, font: Font, text: 
 pub fn modal_size(kind: Modal, win: RectF) -> (f32, f32) {
     match kind {
         Modal::Settings => (540.0, 430.0),
-        Modal::Wifi => (540.0, 484.0),
+        Modal::Wifi => (540.0, 476.0),
         Modal::Console => ((win.w - 80.0).min(1040.0), (win.h - 80.0).min(664.0)),
     }
 }

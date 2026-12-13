@@ -162,11 +162,9 @@ strings! {
     Done: "Done", "Terminé";
     WifiTitle: "Connect over Wi-Fi", "Connexion en Wi-Fi";
     WifiSub: "Wireless debugging", "Débogage sans fil";
-    TabConnect: "Connect", "Connecter";
-    TabPair: "Pair", "Associer";
-    NoRecents: "No recent connection", "Aucune connexion récente";
-    Recent: "Recent connections", "Connexions récentes";
-    PairHint: "On the device, open Developer options, then Wireless debugging, then Pair device with pairing code.", "Sur l'appareil, ouvrez Options pour les développeurs, puis Débogage sans fil, puis Associer l'appareil avec un code d'association.";
+    SecConnect: "Connect to a device", "Connexion à un appareil";
+    SecPair: "First time: pair the device", "Première connexion : associer l'appareil";
+    PairHint: "Android 11 or later: on the device, open Wireless debugging, then Pair device with pairing code, and enter the address and code shown.", "Android 11 ou ultérieur : sur l'appareil, ouvrez Débogage sans fil, puis Associer l'appareil avec un code d'association, et saisissez l'adresse et le code affichés.";
     Connecting: "Connecting", "Connexion en cours";
     ConnectedTo: "Connected to {a}", "Connecté à {a}";
     FailedTo: "Could not connect to {a}", "Connexion impossible à {a}";

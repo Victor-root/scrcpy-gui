@@ -350,7 +350,6 @@ impl App {
     }
 
     fn wifi_from_discovered(&mut self, addr: &str, pairing: bool) {
-        self.st.wifi_tab = if pairing { 1 } else { 0 };
         self.open_modal(Modal::Wifi);
         if !addr.is_empty() {
             let id = if pairing { hid("pairaddr", 0) } else { hid("wifiaddr", 0) };
