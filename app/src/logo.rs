@@ -52,3 +52,50 @@ pub fn icon_pixels(size: i32) -> Vec<u32> {
         })
         .collect()
 }
+
+/// An .ico file holding the logo at the usual sizes, as plain bitmaps.
+#[cfg(test)]
+fn ico_bytes() -> Vec<u8> {
+    let sizes = [16, 24, 32, 48, 64, 128, 256];
+    let images: Vec<Vec<u8>> = sizes
+        .iter()
+        .map(|&n| {
+            let px = icon_pixels(n);
+            let mut d = Vec::new();
+            for v in [40u32, n as u32, 2 * n as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+            for y in (0..n).rev() {
+                for x in 0..n {
+                    d.extend_from_slice(&px[(y * n + x) as usize].to_le_bytes());
+                }
+            }
+            d.extend(std::iter::repeat_n(0u8, (((n + 31) / 32 * 4) * n) as usize));
+            d
+        })
+        .collect();
+    let mut out = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+    let mut offset = 6 + 16 * sizes.len() as u32;
+    for (n, img) in sizes.iter().zip(&images) {
+        out.extend_from_slice(&[*n as u8, *n as u8, 0, 0, 1, 0, 32, 0]);
+        out.extend_from_slice(&(img.len() as u32).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset += img.len() as u32;
+    }
+    for img in images {
+        out.extend(img);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    /// Run by hand to rewrite `assets/app.ico` after the logo changes.
+    #[test]
+    #[ignore]
+    fn regenerate_icon_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/app.ico");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, super::ico_bytes()).unwrap();
+    }
+}
