@@ -290,11 +290,7 @@ impl App {
             self.ui.snap(hid("modalfade", 0), 0.0);
             return;
         }
-        let (mw, mh) = match kind {
-            Modal::Settings => (540.0, 430.0),
-            Modal::Wifi => (540.0, 484.0),
-            Modal::Console => ((win.w - 80.0).min(1040.0), (win.h - 80.0).min(664.0)),
-        };
+        let (mw, mh) = modal_size(kind, win);
         let slide = (1.0 - t) * 10.0;
         let r = RectF::new((win.w - mw) / 2.0, (win.h - mh) / 2.0 + slide, mw, mh);
         self.ui.sc.backdrop(t, p.scrim);
@@ -648,5 +644,26 @@ fn rewrap(lv: &mut LogView, entries: &[LogEntry], max_w: f32, font: Font, text: 
             w += cw;
         }
         lv.vis.push(VisLine { kind: e.kind, tag: if first { e.tag.clone() } else { String::new() }, text: cur });
+    }
+}
+
+pub fn modal_size(kind: Modal, win: RectF) -> (f32, f32) {
+    match kind {
+        Modal::Settings => (540.0, 430.0),
+        Modal::Wifi => (540.0, 484.0),
+        Modal::Console => ((win.w - 80.0).min(1040.0), (win.h - 80.0).min(664.0)),
+    }
+}
+
+impl App {
+    /// Work that is better done while nothing moves, so that no frame pays for it later.
+    pub fn warm_idle(&mut self) {
+        self.r.warm_idle();
+        let win = RectF::new(0.0, 0.0, self.r.canvas.w as f32 / self.r.scale, self.r.canvas.h as f32 / self.r.scale);
+        for kind in [Modal::Settings, Modal::Wifi, Modal::Console] {
+            let (w, h) = modal_size(kind, win);
+            self.r.warm_shadow(w, h, 18.0, 36.0);
+        }
+        self.r.warm_icons(&[12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 23.0]);
     }
 }

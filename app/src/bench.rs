@@ -40,7 +40,10 @@ pub fn run(app: &mut App, hwnd: isize, out: &str) {
         f(app, &mut clock, &mut st);
         all.push(st);
     };
-    scenario("warmup", &mut |a, c, s| idle(a, hwnd, c, 20, s));
+    scenario("warmup", &mut |a, c, s| {
+        idle(a, hwnd, c, 20, s);
+        a.warm_idle();
+    });
     scenario("hover sweep", &mut |a, c, s| {
         for i in 0..200 {
             let x = 300.0 + (i as f32 / 200.0) * (w - 320.0);

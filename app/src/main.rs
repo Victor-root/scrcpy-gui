@@ -153,6 +153,9 @@ fn main() {
             dirty = false;
             next_frame = now + 15.0;
         }
+        if !dirty && !app.ui.animating {
+            app.warm_idle();
+        }
         let now = now_ms();
         let timeout = if dirty || app.ui.animating {
             (next_frame - now).max(0.0).ceil() as u32

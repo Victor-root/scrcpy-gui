@@ -242,9 +242,35 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(canvas: Canvas, scale: f32) -> Renderer {
-        let (w, h) = (canvas.w, canvas.h);
         Renderer {
-            snap: Some((Canvas::new(w, h), Canvas::new(w, h))), canvas, icons: IconCache::new(), scale, prev: Vec::new(), snap_valid: false, shadows: HashMap::new(), had_backdrop: false }
+            snap: None, canvas, icons: IconCache::new(), scale, prev: Vec::new(), snap_valid: false, shadows: HashMap::new(), had_backdrop: false }
+    }
+
+    /// Allocates the dialog backdrop buffers when nothing else is going on, so that opening a
+    /// dialog does not pay for them and resizing the window never does.
+    pub fn warm_idle(&mut self) {
+        let (w, h) = (self.canvas.w, self.canvas.h);
+        if !self.snap.as_ref().is_some_and(|(a, _)| a.w == w && a.h == h) {
+            self.snap = Some((Canvas::new(w, h), Canvas::new(w, h)));
+            self.snap_valid = false;
+        }
+    }
+
+    /// Builds the shadow picture of a shape of this size ahead of time.
+    pub fn warm_shadow(&mut self, w: f32, h: f32, rad: f32, blur: f32) {
+        let s = self.scale;
+        let sb = (blur * s).ceil();
+        let (pw, ph) = ((w * s).round() as i32, (h * s).round() as i32);
+        let key = (pw, ph, (rad * s).round() as i32, sb as i32);
+        self.shadows.entry(key).or_insert_with(|| Canvas::shadow_mask(pw, ph, rad * s, sb));
+    }
+
+    pub fn warm_icons(&mut self, sizes: &[f32]) {
+        for &icon in crate::gfx::icons::ALL {
+            for &sz in sizes {
+                self.icons.get(icon, (sz * self.scale).round() as i32, 0);
+            }
+        }
     }
 
     pub fn force_full(&mut self) {
@@ -254,7 +280,7 @@ impl Renderer {
     pub fn reset(&mut self, canvas: Canvas, scale: f32) {
         self.scale = scale;
         self.prev.clear();
-        self.snap = Some((Canvas::new(canvas.w, canvas.h), Canvas::new(canvas.w, canvas.h)));
+        self.snap = None;
         self.snap_valid = false;
         self.had_backdrop = false;
         self.canvas = canvas;
