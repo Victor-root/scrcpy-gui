@@ -101,7 +101,7 @@ strings! {
     ScCenter: "Recenter", "Recentrer";
     ScDrag: "Move", "Glisser";
     ShGlobal: "Global shortcuts", "Raccourcis globaux";
-    ShAlt: "Shortcuts (Alt +)", "Raccourcis (Alt +)";
+    ShAlt: "Mirror window (Alt +)", "Fenêtre miroir (Alt +)";
     SkFull: "Full screen", "Plein écran";
     SkHome: "Home", "Accueil";
     SkBack: "Back", "Retour";

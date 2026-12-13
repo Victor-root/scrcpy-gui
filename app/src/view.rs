@@ -345,8 +345,8 @@ impl App {
         if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true) {
             self.wifi_from_discovered("", false);
         }
-        let ch = 168.0;
-        self.draw_alt_keys(RectF::new(x, h - 16.0 - ch, w, ch));
+        let ch = 282.0;
+        self.draw_keys(RectF::new(x, h - 16.0 - ch, w, ch));
     }
 
     fn wifi_from_discovered(&mut self, addr: &str, pairing: bool) {
@@ -433,9 +433,7 @@ impl App {
         self.draw_net(span(9, 3, yb, hb));
         let yk = yb + hb + 12.0;
         let kh = (win.h - 16.0 - yk).max(150.0);
-        let kw = 340.0;
-        self.draw_console(RectF::new(gx, yk, gw - kw - 12.0, kh), false);
-        self.draw_global_keys(RectF::new(gx + gw - kw, yk, kw, kh));
+        self.draw_console(RectF::new(gx, yk, gw, kh), false);
     }
 
     fn draw_head(&mut self, r: RectF) {
@@ -848,16 +846,17 @@ impl App {
         }
     }
 
-    fn draw_global_keys(&mut self, r: RectF) {
+    /// Global shortcuts as rows, then the in-window ones as icon tiles with their key underneath.
+    fn draw_keys(&mut self, r: RectF) {
         let p = self.ui.pal;
         self.ui.card(r);
-        self.ui.card_header(r, Icon::Keyboard, self.ui.tr(S::ShGlobal));
-        let x = r.x + 15.0;
+        self.ui.sc.icon(Icon::Keyboard, r.x + 22.0, r.y + 20.0, 14.0, p.text3);
+        self.ui.caption(self.ui.tr(S::ShGlobal), r.x + 36.0, r.y + 20.0);
+        self.ui.sc.fill(RectF::new(r.x, r.y + 38.0, r.w, 1.0), 0.0, p.line);
         let rows = [(S::ScShot, "S"), (S::ScCenter, "C"), (S::ScDrag, "W")];
-        let step = ((r.h - 42.0 - 8.0) / 3.0).min(34.0);
         for (i, (lab, key)) in rows.iter().enumerate() {
-            let cy = r.y + 42.0 + step * (i as f32 + 0.5);
-            self.ui.label(T125, self.ui.tr(*lab), x, cy, p.text2);
+            let cy = r.y + 56.0 + i as f32 * 28.0;
+            self.ui.label(T125, self.ui.tr(*lab), r.x + 15.0, cy, p.text2);
             let keys = ["Ctrl", "Alt", "Shift", key];
             let widths: Vec<f32> = keys.iter().map(|k| (self.ui.width(M11, k) + 12.0).max(22.0)).collect();
             let mut kx = r.right() - 15.0 - widths.iter().sum::<f32>() - 3.0 * 4.0;
@@ -866,15 +865,8 @@ impl App {
                 kx += w + 4.0;
             }
         }
-    }
-
-    /// The in-window shortcuts as icon tiles with their key underneath.
-    fn draw_alt_keys(&mut self, r: RectF) {
-        let p = self.ui.pal;
-        self.ui.card(r);
-        self.ui.sc.icon(Icon::Keyboard, r.x + 22.0, r.y + 20.0, 14.0, p.text3);
-        self.ui.caption(self.ui.tr(S::ShAlt), r.x + 36.0, r.y + 20.0);
-        self.ui.sc.fill(RectF::new(r.x, r.y + 38.0, r.w, 1.0), 0.0, p.line);
+        self.ui.sc.fill(RectF::new(r.x, r.y + 130.0, r.w, 1.0), 0.0, p.line);
+        self.ui.caption(self.ui.tr(S::ShAlt), r.x + 15.0, r.y + 150.0);
         let keys = [
             (Icon::Fullscreen, "F", S::SkFull),
             (Icon::Home, "H", S::SkHome),
@@ -887,7 +879,7 @@ impl App {
         ];
         let tw = (r.w - 16.0) / 4.0;
         for (i, (icon, k, lab)) in keys.iter().enumerate() {
-            let t = RectF::new(r.x + 8.0 + (i % 4) as f32 * tw, r.y + 46.0 + (i / 4) as f32 * 58.0, tw, 54.0);
+            let t = RectF::new(r.x + 8.0 + (i % 4) as f32 * tw, r.y + 164.0 + (i / 4) as f32 * 58.0, tw, 54.0);
             let id = hid("altkey", i as u64);
             let hv = self.ui.anim(id, self.ui.hover_rect(t) as u8 as f32, 20.0);
             if hv > 0.0 {
