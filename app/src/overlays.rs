@@ -91,6 +91,7 @@ impl App {
         if run {
             let cmd = self.ui.field_text(id).to_string();
             if !cmd.trim().is_empty() {
+                self.remember_command(cmd.trim());
                 self.run_terminal(cmd);
             }
             self.ui.set_field(id, "");

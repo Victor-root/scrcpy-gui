@@ -127,6 +127,10 @@ pub struct State {
     pub dirty_restart: bool,
     pub wifi_result: Option<WifiResult>,
     pub wifi_busy: bool,
+    /// Commands sent from the console, oldest first, and where the arrow keys are in them.
+    pub term_history: Vec<String>,
+    pub term_pos: Option<usize>,
+    pub term_draft: String,
     /// The discovered device the pairing dialog is about, by mDNS name.
     pub pair_name: String,
     pub pair_poll_at: f64,
@@ -281,6 +285,9 @@ impl App {
             dirty_restart: false,
             wifi_result: None,
             wifi_busy: false,
+            term_history: Vec::new(),
+            term_pos: None,
+            term_draft: String::new(),
             pair_name: String::new(),
             pair_poll_at: 0.0,
             digit_fields: HashSet::new(),
@@ -910,8 +917,50 @@ impl App {
             }
             return;
         }
+        if matches!(vk, crate::win32::VK_UP | crate::win32::VK_DOWN) && self.ui.focus.is_some_and(|f| f == hid("term", 0) || f == hid("term2", 0)) {
+            self.browse_history(vk == crate::win32::VK_UP);
+            return;
+        }
         let d = self.st.digit_fields.clone();
         self.ui.on_key(vk, ctrl, shift, &d);
+    }
+
+    /// Up and Down in the console: step through the commands already sent.
+    fn browse_history(&mut self, older: bool) {
+        let Some(id) = self.ui.focus else { return };
+        let n = self.st.term_history.len();
+        let shown = self.st.term_pos.and_then(|p| self.st.term_history.get(p));
+        let pos = if shown.is_some_and(|c| c == self.ui.field_text(id)) { self.st.term_pos } else { None };
+        let next = match (pos, older) {
+            (None, true) if n > 0 => {
+                self.st.term_draft = self.ui.field_text(id).to_string();
+                Some(n - 1)
+            }
+            (Some(p), true) => Some(p.saturating_sub(1)),
+            (Some(p), false) if p + 1 < n => Some(p + 1),
+            _ => None,
+        };
+        if pos.is_none() && (!older || n == 0) {
+            return;
+        }
+        self.st.term_pos = next;
+        let text = match next {
+            Some(p) => self.st.term_history[p].clone(),
+            None => std::mem::take(&mut self.st.term_draft),
+        };
+        self.ui.set_field(id, &text);
+    }
+
+    /// Remembers a command the user just sent from the console.
+    pub fn remember_command(&mut self, cmd: &str) {
+        if self.st.term_history.last().map(String::as_str) != Some(cmd) {
+            self.st.term_history.push(cmd.to_string());
+            if self.st.term_history.len() > 100 {
+                self.st.term_history.remove(0);
+            }
+        }
+        self.st.term_pos = None;
+        self.st.term_draft.clear();
     }
 
     /// Applies the settings that wait for the debounce, and expires toasts.
