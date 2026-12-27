@@ -225,6 +225,7 @@ pub struct BROWSEINFOW {
 pub const WM_CREATE: u32 = 0x0001;
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_SIZE: u32 = 0x0005;
+pub const WM_DROPFILES: u32 = 0x0233;
 pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_SETFOCUS: u32 = 0x0007;
 pub const WM_KILLFOCUS: u32 = 0x0008;
@@ -306,6 +307,10 @@ pub const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
 pub const OFN_FILEMUSTEXIST: u32 = 0x1000;
 pub const OFN_PATHMUSTEXIST: u32 = 0x0800;
 pub const OFN_EXPLORER: u32 = 0x0080000;
+pub const OFN_ALLOWMULTISELECT: u32 = 0x0200;
+pub const OFN_NOCHANGEDIR: u32 = 0x0008;
+pub const SW_RESTORE: i32 = 9;
+pub const GW_OWNER: u32 = 4;
 pub const BIF_RETURNONLYFSDIRS: u32 = 0x1;
 pub const BIF_NEWDIALOGSTYLE: u32 = 0x40;
 pub const COINIT_APARTMENTTHREADED: u32 = 0x2;
@@ -444,6 +449,16 @@ extern "system" {
     pub fn QueryPerformanceFrequency(v: *mut i64) -> BOOL;
 }
 
+#[link(name = "user32")]
+extern "system" {
+    pub fn EnumWindows(callback: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, data: LPARAM) -> BOOL;
+    pub fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32;
+    pub fn GetWindow(hwnd: HWND, cmd: u32) -> HWND;
+    pub fn IsWindowVisible(hwnd: HWND) -> BOOL;
+    pub fn IsIconic(hwnd: HWND) -> BOOL;
+    pub fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+}
+
 #[link(name = "dwmapi")]
 extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const c_void, size: u32) -> i32;
@@ -463,6 +478,9 @@ extern "system" {
 
 #[link(name = "shell32")]
 extern "system" {
+    pub fn DragAcceptFiles(hwnd: HWND, accept: BOOL);
+    pub fn DragQueryFileW(drop: isize, index: u32, path: *mut u16, len: u32) -> u32;
+    pub fn DragFinish(drop: isize);
     pub fn SHBrowseForFolderW(info: *mut BROWSEINFOW) -> *mut c_void;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, path: *mut u16) -> BOOL;
 }

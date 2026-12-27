@@ -3,7 +3,7 @@
 
 use crate::gfx::Canvas;
 use crate::win32::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU8, AtomicUsize, Ordering};
@@ -20,6 +20,8 @@ pub enum Input {
     Focus(bool),
     Resized,
     Hotkey(i32),
+    Files(Vec<String>),
+    Minimized(bool),
     Wake,
     Dpi,
 }
@@ -39,6 +41,7 @@ static MIN_H: AtomicI32 = AtomicI32::new(800);
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Input>> = const { RefCell::new(VecDeque::new()) };
+    static MINIMIZED: Cell<bool> = const { Cell::new(false) };
     static TRACKING: RefCell<bool> = const { RefCell::new(false) };
 }
 
@@ -115,9 +118,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_SIZE => {
+            let minimized = wp == 1;
+            if MINIMIZED.with(|m| m.replace(minimized)) != minimized {
+                push(Input::Minimized(minimized));
+            }
             // Painting right away keeps the window alive while it is being dragged larger or smaller.
             let hook = RESIZE_HOOK.load(Ordering::Relaxed);
-            if wp != 1 && hook != 0 && !BUSY.load(Ordering::Relaxed) {
+            if !minimized && hook != 0 && !BUSY.load(Ordering::Relaxed) {
                 let f: fn() = std::mem::transmute::<usize, fn()>(hook);
                 f();
             } else {
@@ -182,6 +189,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SETFOCUS => push(Input::Focus(true)),
         WM_KILLFOCUS => push(Input::Focus(false)),
+        WM_DROPFILES => {
+            push(Input::Files(dropped_files(wp as isize)));
+            return 0;
+        }
         WM_HOTKEY => {
             push(Input::Hotkey(wp as i32));
             return 0;
@@ -215,6 +226,48 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+unsafe fn dropped_files(drop: isize) -> Vec<String> {
+    let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+    let files = (0..count)
+        .map(|i| {
+            let mut path = vec![0u16; DragQueryFileW(drop, i, std::ptr::null_mut(), 0) as usize + 1];
+            let n = DragQueryFileW(drop, i, path.as_mut_ptr(), path.len() as u32) as usize;
+            String::from_utf16_lossy(&path[..n])
+        })
+        .collect();
+    DragFinish(drop);
+    files
+}
+
+/// Brings the main window of another process to the front; false when it has none.
+pub fn focus_process_window(pid: u32) -> bool {
+    struct Search {
+        pid: u32,
+        found: HWND,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+        let s = &mut *(data as *mut Search);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == s.pid && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER) == 0 {
+            s.found = hwnd;
+            return 0;
+        }
+        1
+    }
+    let mut s = Search { pid, found: 0 };
+    unsafe {
+        EnumWindows(visit, &mut s as *mut Search as LPARAM);
+        if s.found == 0 {
+            return false;
+        }
+        if IsIconic(s.found) != 0 {
+            ShowWindow(s.found, SW_RESTORE);
+        }
+        SetForegroundWindow(s.found) != 0
+    }
 }
 
 pub fn create_window(title: &str, logical_w: i32, logical_h: i32) -> HWND {
@@ -253,6 +306,7 @@ pub fn create_window(title: &str, logical_w: i32, logical_h: i32) -> HWND {
             std::ptr::null(),
         );
         HWND_G.store(hwnd, Ordering::Relaxed);
+        DragAcceptFiles(hwnd, 1);
         let dpi = GetDpiForWindow(hwnd).max(96);
         let sc = dpi as f32 / 96.0;
         set_scale(sc);
@@ -472,23 +526,32 @@ pub fn clipboard_set(s: &str) {
     }
 }
 
-/// Runs a closure on a new thread with COM ready, for the system's modal dialogs.
-pub fn pick_file(filter_name: &str, patterns: &str) -> Option<String> {
-    unsafe {
-        let mut file = vec![0u16; 1024];
-        let filter: Vec<u16> = format!("{}\0{}\0\0", filter_name, patterns).encode_utf16().collect();
+/// Asks for one or more files.
+pub fn pick_files(filter_name: &str, patterns: &str) -> Vec<String> {
+    let mut file = vec![0u16; 1 << 18];
+    let filter: Vec<u16> = format!("{}\0{}\0\0", filter_name, patterns).encode_utf16().collect();
+    let picked = unsafe {
         let mut ofn: OPENFILENAMEW = std::mem::zeroed();
         ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
-        ofn.hwndOwner = 0;
         ofn.lpstrFilter = filter.as_ptr();
         ofn.lpstrFile = file.as_mut_ptr();
         ofn.nMaxFile = file.len() as u32;
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
-        if GetOpenFileNameW(&mut ofn) != 0 {
-            let n = file.iter().position(|&c| c == 0).unwrap_or(0);
-            return Some(String::from_utf16_lossy(&file[..n]));
-        }
-        None
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_NOCHANGEDIR;
+        GetOpenFileNameW(&mut ofn) != 0
+    };
+    if picked {
+        split_selection(&file)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Windows returns either one full path, or a folder followed by the names picked in it.
+fn split_selection(buf: &[u16]) -> Vec<String> {
+    let parts: Vec<String> = buf.split(|&c| c == 0).take_while(|p| !p.is_empty()).map(String::from_utf16_lossy).collect();
+    match parts.split_first() {
+        Some((folder, names)) if !names.is_empty() => names.iter().map(|n| format!("{}\\{}", folder.trim_end_matches('\\'), n)).collect(),
+        _ => parts,
     }
 }
 
@@ -511,5 +574,22 @@ pub fn pick_folder() -> Option<String> {
         }
         let n = path.iter().position(|&c| c == 0).unwrap_or(0);
         Some(String::from_utf16_lossy(&path[..n]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_selection;
+
+    fn picked(s: &str) -> Vec<String> {
+        split_selection(&s.encode_utf16().collect::<Vec<u16>>())
+    }
+
+    #[test]
+    fn a_file_selection_becomes_full_paths() {
+        assert_eq!(picked("C:\\a\\one.apk\0\0\0"), ["C:\\a\\one.apk"]);
+        assert_eq!(picked("C:\\a\0one.apk\0two.txt\0\0"), ["C:\\a\\one.apk", "C:\\a\\two.txt"]);
+        assert_eq!(picked("C:\\\0one.apk\0two.txt\0\0"), ["C:\\one.apk", "C:\\two.txt"]);
+        assert!(picked("\0\0").is_empty());
     }
 }

@@ -289,7 +289,17 @@ impl App {
             self.ui.snap(hid("modalfade", 0), 0.0);
             return;
         }
-        let (mw, mh) = modal_size(kind, win);
+        let target = self.discovered().into_iter().find(|d| d.name == self.st.pair_name);
+        // The record leaves the network as soon as the code is accepted, well before adb is done.
+        let pair_address = if self.st.wifi_busy {
+            Some(self.st.pair_address.clone())
+        } else {
+            target.as_ref().filter(|d| d.service.contains("pairing")).map(|d| d.address.clone())
+        };
+        let (mw, mut mh) = modal_size(kind, win);
+        if kind == Modal::Pair && pair_address.is_none() && self.st.wifi_result.is_some() {
+            mh += 90.0;
+        }
         let slide = (1.0 - t) * 10.0;
         let r = RectF::new((win.w - mw) / 2.0, (win.h - mh) / 2.0 + slide, mw, mh);
         self.ui.sc.backdrop(t, p.scrim);
@@ -300,8 +310,6 @@ impl App {
         self.ui.sc.shadow(r.offset(0.0, 10.0), 18.0, 36.0, p.shadow.alpha(t));
         self.ui.sc.fill(r, 18.0, p.surface);
         self.ui.sc.stroke(r, 18.0, 1.0, p.line_strong);
-        let target = self.discovered().into_iter().find(|d| d.name == self.st.pair_name);
-        let ready = target.as_ref().is_some_and(|d| d.service.contains("pairing"));
         let (icon, title, subtitle) = match kind {
             Modal::Settings => (Icon::Gear, S::SettingsTitle, self.ui.tr(S::SettingsSub).to_string()),
             Modal::Wifi => (Icon::Wifi, S::WifiTitle, self.ui.tr(S::WifiSub).to_string()),
@@ -311,7 +319,7 @@ impl App {
                     Some(d) => format!("{} ({})", d.address, name),
                     None => name.to_string(),
                 };
-                (Icon::Link, if ready { S::PairTitle } else { S::PairNotReady }, sub)
+                (Icon::Link, if pair_address.is_some() { S::PairTitle } else { S::PairNotReady }, sub)
             }
             Modal::Console => (Icon::Terminal, S::Activity, "adb, scrcpy, Gnirehtet".to_string()),
         };
@@ -341,7 +349,7 @@ impl App {
         match kind {
             Modal::Settings => self.settings_body(body, r),
             Modal::Wifi => self.wifi_body(body, r),
-            Modal::Pair => self.pair_body(body, r, target.map(|d| d.address).filter(|_| ready)),
+            Modal::Pair => self.pair_body(body, r, pair_address),
             Modal::Console => {}
         }
     }
@@ -388,7 +396,7 @@ impl App {
                     self.download(kind);
                 }
             } else {
-                let s = self.ui.tr(if *scrcpy { S::UpToDate } else { S::Installed });
+                let s = self.ui.tr(if *scrcpy && self.st.scrcpy.compared { S::UpToDate } else { S::Installed });
                 let w = self.ui.width(T11S, s) + 16.0;
                 self.ui.pill(s, Lead::None, (row.right() - 14.0 - w, row.cy()), p.good, p.surface.mix(p.good, 0.14));
             }
@@ -416,19 +424,14 @@ impl App {
         y += 20.0;
         let w1 = self.ui.width(T125S, self.ui.tr(S::KillAdb)) + 48.0;
         if self.ui.button(hid("killadb", 0), RectF::new(b.x, y, w1, 32.0), self.ui.tr(S::KillAdb), Some(Icon::Sync), Kind::Default, true) {
-            let e = self.engine.clone();
-            let path = self.st.cfg.scrcpy_path.clone();
-            self.rt.spawn(async move {
-                match e.kill_adb(path).await {
-                    Ok(o) => crate::bridge::send(Msg::Outcome(Pick::KillAdb, o.success, o.message)),
-                    Err(m) => crate::bridge::send(Msg::Failed(m)),
-                }
-            });
+            self.restart_adb();
         }
         let w2 = self.ui.width(T125S, self.ui.tr(S::ClearRecents)) + 48.0;
         if self.ui.button(hid("clearrecents", 0), RectF::new(b.x + w1 + 8.0, y, w2, 32.0), self.ui.tr(S::ClearRecents), Some(Icon::Trash), Kind::Default, true) {
-            let _ = self.engine.update_settings(|s| s.clear_recent_connections());
-            self.toast(Icon::Trash, self.ui.tr(S::TRecents));
+            match self.engine.update_settings(|s| s.clear_recent_connections()) {
+                Ok(()) => self.toast(Icon::Trash, self.ui.tr(S::TRecents)),
+                Err(m) => crate::bridge::send(Msg::Failed(m)),
+            }
         }
         let fy = r.bottom() - 56.0;
         self.ui.sc.fill(RectF::new(r.x, fy, r.w, 1.0), 0.0, p.line);
@@ -519,7 +522,7 @@ impl App {
         let p = self.ui.pal;
         let by = r.bottom() - 14.0 - 36.0;
         let Some(address) = address else {
-            let mut y = b.y + 6.0;
+            let mut y = self.wifi_result_box(b, b.y + 6.0);
             for l in self.ui.text.wrap(T125, self.ui.tr(S::PairNotReadyBody), b.w) {
                 self.ui.label(T125, &l, b.x, y + 9.0, p.text2);
                 y += 19.0;
@@ -589,14 +592,14 @@ impl App {
         let Some(m) = &self.st.menu else { return };
         let p = self.ui.pal;
         let n = m.items.len();
-        let h = (n as f32 * 30.0 + 8.0).min(300.0);
+        let h = n as f32 * 30.0 + 8.0;
         let widest = m.items.iter().map(|i| i.1.clone()).collect::<Vec<_>>();
         let widest = widest.iter().map(|l| self.ui.width(T125S, l)).fold(0.0f32, f32::max);
         let w = m.anchor.w.max(140.0).max((widest + 56.0).min(420.0));
         let mut x = m.anchor.x;
         x = x.min(win.w - w - 10.0).max(8.0);
         let below = m.anchor.bottom() + 6.0 + h < win.h - 4.0;
-        let y = if below { m.anchor.bottom() + 6.0 } else { m.anchor.y - h - 6.0 };
+        let y = if below { m.anchor.bottom() + 6.0 } else { (m.anchor.y - h - 6.0).max(8.0) };
         let r = RectF::new(x, y, w, h);
         let items = m.items.clone();
         let selected = m.selected;
@@ -615,8 +618,8 @@ impl App {
             if hot == i {
                 self.ui.sc.fill(ir, 8.0, p.accent_soft);
             }
-            self.ui.label_fit(if i == selected { T125S } else { T125 }, label, ir.x + 10.0, ir.cy(), ir.w - 40.0, p.text);
-            if i == selected {
+            self.ui.label_fit(if Some(i) == selected { T125S } else { T125 }, label, ir.x + 10.0, ir.cy(), ir.w - 40.0, p.text);
+            if Some(i) == selected {
                 self.ui.sc.icon(Icon::Check, ir.right() - 18.0, ir.cy(), 14.0, p.accent_ink);
             }
             if hover && self.ui.edge_down {

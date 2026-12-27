@@ -1,21 +1,31 @@
 //! Messages from the engine and from background work, queued for the interface thread.
 
 use crate::platform;
-use scrcpy_engine::{Camera, ConnectResult, Event, PairResult, ScrcpyStatus, ToolStatus, UpdateInfo};
+use scrcpy_engine::{Camera, ConnectResult, Event, Outcome, PairResult, ScanReport, ScrcpyStatus, ToolStatus, UpdateInfo};
 use std::sync::Mutex;
 
 pub enum Msg {
     Event(Event),
     Connect(String, Result<ConnectResult, String>),
     Pair(String, Result<PairResult, String>),
-    Scrcpy(ScrcpyStatus),
+    /// The state of scrcpy and the version installed.
+    Scrcpy(ScrcpyStatus, Option<String>),
     Gnirehtet(ToolStatus),
     Update(UpdateInfo),
-    Cameras(Result<Vec<Camera>, String>),
+    Cameras(String, Result<Vec<Camera>, String>),
+    /// Sharing was switched for a device, with the error if it failed.
+    SharingSwitched(String, Option<String>),
+    StartFailed(String, String),
+    Refreshed(Result<ScanReport, String>),
     PickedFolder(Pick, Option<String>),
-    PickedFile(Pick, Option<String>),
-    Outcome(Pick, bool, String),
+    /// What to do with the files picked, and the device they were picked for.
+    PickedFiles(Pick, String, Vec<String>),
+    /// A file finished its way to a device: sent or installed, its name, the result.
+    FileDone(Pick, String, Result<Outcome, String>),
+    AdbRestarted(Result<Outcome, String>),
     Failed(String),
+    /// A console command failed without a word.
+    CommandFailed,
     Download(DownloadKind, bool),
     Saved(Result<String, String>),
 }
@@ -26,7 +36,6 @@ pub enum Pick {
     ToolsFolder,
     PushFile,
     InstallApk,
-    KillAdb,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

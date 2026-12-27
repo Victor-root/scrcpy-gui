@@ -116,9 +116,9 @@ fn main() {
         if !inputs.is_empty() {
             dirty = true;
         }
+        app.ui.now = now;
         let had_msgs = app.process_msgs();
         dirty |= had_msgs;
-        app.ui.now = now;
         platform::BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
         app.handle_inputs(inputs, now);
         platform::BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -140,6 +140,11 @@ fn main() {
                 if let Some(a) = area {
                     platform::present(hwnd, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
                 }
+            } else {
+                // Minimised: nothing is drawn, so nothing may keep asking for the next frame.
+                app.ui.animating = false;
+                app.ui.next_wake = None;
+                app.housekeeping(now);
             }
             dirty = false;
             next_frame = now + 15.0;
@@ -160,6 +165,7 @@ fn main() {
         let timeout = if app.st.mode == theme::ThemeMode::Auto { timeout.min(1500) } else { timeout };
         unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
     }
+    app.flush_cfg();
     app.save_prefs();
     app.engine.shutdown();
     unsafe { timeEndPeriod(1) };

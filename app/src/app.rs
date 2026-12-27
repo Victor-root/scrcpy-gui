@@ -18,6 +18,8 @@ pub const MIN_W: f32 = 1280.0;
 pub const MIN_H: f32 = 800.0;
 /// The bitrate in Mbps a fresh installation starts with.
 const FIRST_BITRATE: u32 = 10;
+/// How long a change waits for the next one before the settings are written.
+const SAVE_DELAY: f64 = 250.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
@@ -35,7 +37,7 @@ pub enum MenuTarget {
     ResCam,
     Rotation,
     CameraId,
-    CameraAr,
+    VdPreset,
     Lang,
 }
 
@@ -43,7 +45,7 @@ pub struct Menu {
     pub target: MenuTarget,
     pub anchor: RectF,
     pub items: Vec<(String, String)>,
-    pub selected: usize,
+    pub selected: Option<usize>,
     pub hot: usize,
 }
 
@@ -91,6 +93,8 @@ pub struct Tool {
     pub downloading: bool,
     pub pct: u64,
     pub checked: bool,
+    /// Whether the latest release is known, so that "up to date" is only said when it is true.
+    pub compared: bool,
 }
 
 pub struct WifiResult {
@@ -110,11 +114,19 @@ pub struct State {
     pub syncing: bool,
     pub running: HashMap<String, String>,
     pub sharing: HashSet<String>,
+    /// A scrcpy process ended on an error, not yet reported.
+    pub exit_error: bool,
     pub relay: bool,
+    /// Devices whose sharing is being switched on or off right now.
+    pub sharing_busy: HashSet<String>,
     pub scrcpy: Tool,
     pub gn: Tool,
     pub drivers: Vec<(String, String)>,
     pub cameras: Vec<(String, String)>,
+    pub cameras_loading: bool,
+    /// The folder recordings go to when none is chosen.
+    pub videos_dir: String,
+    pub side_scroll: f32,
     pub log: Vec<LogEntry>,
     pub log_version: u64,
     pub log_small: LogView,
@@ -134,6 +146,8 @@ pub struct State {
     /// The discovered device the pairing dialog is about, by mDNS name.
     pub pair_name: String,
     pub pair_poll_at: f64,
+    /// Where the pairing in progress is headed, once its record is gone from the network.
+    pub pair_address: String,
     pub digit_fields: HashSet<Id>,
     pub dialog_open: bool,
     pub hotkeys: [bool; 3],
@@ -231,6 +245,7 @@ impl App {
         if let Some(p) = &settings_path {
             let _ = SETTINGS_PATH.set(p.clone());
         }
+        let first_launch = !prefs_path().exists() && !SETTINGS_PATH.get().is_some_and(|p| p.exists());
         let engine = {
             let _g = rt.enter();
             let e = Engine::new(EngineOptions { settings_path }, |ev| bridge::send(Msg::Event(ev)));
@@ -253,7 +268,6 @@ impl App {
         ui.lang = lang;
         let devices = engine.devices();
         let mut cfg = settings.config.clone();
-        let first_launch = !prefs_path().exists();
         if first_launch {
             cfg.bitrate = Some(FIRST_BITRATE);
         }
@@ -268,11 +282,16 @@ impl App {
             syncing: false,
             running: HashMap::new(),
             sharing: HashSet::new(),
+            exit_error: false,
             relay: false,
-            scrcpy: Tool { found: false, version: String::new(), latest: None, downloading: false, pct: 0, checked: false },
-            gn: Tool { found: false, version: String::new(), latest: None, downloading: false, pct: 0, checked: false },
+            sharing_busy: HashSet::new(),
+            scrcpy: Tool { found: false, version: String::new(), latest: None, downloading: false, pct: 0, checked: false, compared: false },
+            gn: Tool { found: false, version: String::new(), latest: None, downloading: false, pct: 0, checked: false, compared: false },
             drivers: Vec::new(),
             cameras: Vec::new(),
+            cameras_loading: false,
+            videos_dir: rt.block_on(scrcpy_engine::get_videos_dir()).unwrap_or_default(),
+            side_scroll: 0.0,
             log: Vec::new(),
             log_version: 0,
             log_small: LogView { stick: true, ..Default::default() },
@@ -290,6 +309,7 @@ impl App {
             term_draft: String::new(),
             pair_name: String::new(),
             pair_poll_at: 0.0,
+            pair_address: String::new(),
             digit_fields: HashSet::new(),
             dialog_open: false,
             hotkeys: [false; 3],
@@ -300,6 +320,9 @@ impl App {
         let mut app = App { ui, r, engine, rt, st, last_frame: platform::now_ms_f(), hwnd, bg: Color::rgb(0) };
         app.bg = app.ui.pal.win;
         app.after_launch();
+        if first_launch {
+            app.save_prefs();
+        }
         app
     }
 
@@ -310,11 +333,24 @@ impl App {
         }
         self.st.hotkeys = platform::register_hotkeys(self.hwnd);
         self.check_tools();
+        self.settle_devices();
+        self.apply_frame_style();
+    }
+
+    /// Looks for devices until the list stops moving, for the moments adb has just (re)started.
+    fn settle_devices(&self) {
         let e = self.engine.clone();
         self.rt.spawn(async move {
+            // The background scan keeps trying, so a failure here needs no report.
             let _ = e.refresh_until_settled().await;
         });
-        self.apply_frame_style();
+    }
+
+    pub fn refresh_devices(&self) {
+        let e = self.engine.clone();
+        self.rt.spawn(async move {
+            bridge::send(Msg::Refreshed(e.refresh_devices().await));
+        });
     }
 
     pub fn check_tools(&mut self) {
@@ -323,11 +359,14 @@ impl App {
             let status = e.check_scrcpy().await;
             let found = status.tool.found;
             let path = e.settings().config.scrcpy_path;
-            bridge::send(Msg::Scrcpy(status));
+            bridge::send(Msg::Scrcpy(status, scrcpy_engine::get_local_scrcpy_version(path.clone())));
             if found {
                 let info = scrcpy_engine::check_scrcpy_update(path).await;
                 bridge::send(Msg::Update(info));
             }
+        });
+        let e = self.engine.clone();
+        self.rt.spawn(async move {
             let g = e.check_gnirehtet().await;
             bridge::send(Msg::Gnirehtet(g));
         });
@@ -411,9 +450,21 @@ impl App {
     pub fn flush_cfg(&mut self) {
         if self.st.cfg_dirty_at.is_some() {
             let cfg = self.st.cfg.clone();
-            let _ = self.engine.update_settings(|s| s.config = cfg);
+            let path_changed = self.engine.settings().config.scrcpy_path != cfg.scrcpy_path;
             self.st.cfg_dirty_at = None;
+            if let Err(m) = self.engine.update_settings(|s| s.config = cfg) {
+                self.report(&m);
+            }
+            if path_changed {
+                self.check_tools();
+            }
         }
+    }
+
+    /// Tells the user about a failure, in the log and on screen.
+    fn report(&mut self, text: &str) {
+        self.log_line(&format!("[SYSTEM] {}", text));
+        self.toast(Icon::Alert, text);
     }
 
     pub fn cfg_changed(&mut self) {
@@ -429,14 +480,25 @@ impl App {
 
     pub fn start_session(&mut self) {
         let Some(dev) = self.st.devices.active.clone() else { return };
-        self.flush_cfg();
         let mode = self.st.cfg.session_mode.clone();
+        // The first side shown as selected must be the one filmed.
+        if mode == "camera" && self.st.cfg.camera_facing.is_none() {
+            self.st.cfg.camera_facing = Some("back".into());
+            self.cfg_changed();
+        }
+        self.flush_cfg();
         self.st.running.insert(dev.clone(), mode);
         self.st.dirty_restart = false;
+        let mut cfg = self.engine.settings().session_config(&dev);
+        if cfg.session_mode == "camera" {
+            // Nothing is controlled through a camera, and scrcpy refuses to start with some of
+            // these. It also takes a size or an aspect, never both, and the engine gives the size.
+            (cfg.hid_keyboard, cfg.hid_mouse, cfg.disable_mouse_hover, cfg.camera_ar) = (None, None, None, None);
+        }
         let e = self.engine.clone();
         self.rt.spawn(async move {
-            if let Err(m) = e.start_session(&dev).await {
-                bridge::send(Msg::Failed(m));
+            if let Err(m) = e.run_scrcpy(cfg).await {
+                bridge::send(Msg::StartFailed(dev, m));
             }
         });
     }
@@ -445,7 +507,9 @@ impl App {
         let Some(dev) = self.st.devices.active.clone() else { return };
         let e = self.engine.clone();
         self.rt.spawn(async move {
-            let _ = e.stop_scrcpy(dev).await;
+            if let Err(m) = e.stop_scrcpy(dev).await {
+                bridge::send(Msg::Failed(m));
+            }
         });
     }
 
@@ -457,37 +521,104 @@ impl App {
             return;
         }
         self.engine.select_device(Some(serial));
-        self.st.devices = self.engine.devices();
-        if self.st.cfg.session_mode == "camera" {
-            self.load_cameras();
+        self.set_devices(self.engine.devices());
+    }
+
+    /// Takes a new device list, and forgets what belonged to the device that was selected.
+    fn set_devices(&mut self, mut snap: DeviceSnapshot) {
+        // The engine keeps the choice of a device that left; nothing can be done on it meanwhile.
+        if !snap.devices.iter().any(|d| Some(&d.serial) == snap.active.as_ref()) {
+            snap.active = None;
+        }
+        let changed = snap.active != self.st.devices.active;
+        self.st.devices = snap;
+        if changed {
+            self.st.cameras.clear();
+            self.st.cameras_loading = false;
+            if self.st.cfg.session_mode == "camera" {
+                self.load_cameras();
+            }
         }
     }
 
     pub fn load_cameras(&mut self) {
         let Some(dev) = self.st.devices.active.clone() else { return };
+        if self.st.cameras_loading {
+            return;
+        }
+        self.st.cameras_loading = true;
         let e = self.engine.clone();
         self.rt.spawn(async move {
             let r = e.list_cameras(&dev).await;
-            bridge::send(Msg::Cameras(r));
+            bridge::send(Msg::Cameras(dev, r));
         });
     }
 
     pub fn toggle_sharing(&mut self) {
         let Some(dev) = self.st.devices.active.clone() else { return };
+        if !self.st.sharing_busy.insert(dev.clone()) {
+            return;
+        }
         let path = self.st.cfg.scrcpy_path.clone();
         let e = self.engine.clone();
-        if self.st.sharing.contains(&dev) {
-            self.rt.spawn(async move {
-                let _ = e.stop_reverse_tethering(dev, path).await;
-            });
-        } else {
-            self.rt.spawn(async move {
-                match e.start_reverse_tethering(dev, path).await {
-                    Ok(o) if !o.success && !o.message.is_empty() => bridge::send(Msg::Failed(o.message)),
-                    Err(m) => bridge::send(Msg::Failed(m)),
-                    _ => {}
+        let stop = self.st.sharing.contains(&dev);
+        self.rt.spawn(async move {
+            let error = if stop {
+                e.stop_reverse_tethering(dev.clone(), path).await.err()
+            } else {
+                match e.start_reverse_tethering(dev.clone(), path).await {
+                    Ok(o) if !o.success => Some(o.message),
+                    Ok(_) => None,
+                    Err(m) => Some(m),
                 }
-            });
+            };
+            bridge::send(Msg::SharingSwitched(dev, error));
+        });
+    }
+
+    pub fn restart_adb(&mut self) {
+        let path = self.st.cfg.scrcpy_path.clone();
+        let e = self.engine.clone();
+        self.rt.spawn(async move {
+            bridge::send(Msg::AdbRestarted(e.kill_adb(path).await));
+        });
+    }
+
+    /// Sends files to a device, or installs them, one after the other.
+    fn send_files(&mut self, dev: String, files: Vec<(Pick, String)>) {
+        for (what, path) in &files {
+            let doing = if *what == Pick::InstallApk { S::LogInstalling } else { S::TSending };
+            let line = format!("[SYSTEM] {}", self.ui.tr(doing).replace("{a}", path));
+            self.log_line(&line);
+        }
+        let first = files.first().map(|(_, p)| file_name(p)).unwrap_or_default();
+        self.toast(Icon::Upload, &self.ui.tr(S::TSending).replace("{a}", &first));
+        let tools = self.st.cfg.scrcpy_path.clone();
+        self.rt.spawn(async move {
+            for (what, path) in files {
+                let name = file_name(&path);
+                let r = if what == Pick::InstallApk {
+                    scrcpy_engine::install_apk(dev.clone(), path, tools.clone()).await
+                } else {
+                    scrcpy_engine::push_file(dev.clone(), path, tools.clone()).await
+                };
+                bridge::send(Msg::FileDone(what, name, r));
+            }
+        });
+    }
+
+    /// Hands the borderless mirror window to the mouse. The engine only grabs the window in
+    /// front, so a click on our own button has to bring the mirror there first.
+    pub fn grab_window(&mut self) {
+        #[cfg(windows)]
+        {
+            let pid = self.st.devices.active.as_ref().and_then(|d| self.engine.scrcpy_state().processes.lock().ok()?.get(d)?.id());
+            if pid.is_some_and(platform::focus_process_window) {
+                scrcpy_engine::grab::toggle();
+                self.toast(Icon::Move, self.ui.tr(S::TDrag));
+            } else {
+                self.toast(Icon::Alert, self.ui.tr(S::TNoWindow));
+            }
         }
     }
 
@@ -544,6 +675,8 @@ impl App {
             return;
         }
         self.st.wifi_busy = true;
+        self.st.wifi_result = None;
+        self.st.pair_address = addr.clone();
         let e = self.engine.clone();
         self.rt.spawn(async move {
             let r = e.pair_device(&addr, &code).await;
@@ -557,8 +690,10 @@ impl App {
         }
         let e = self.engine.clone();
         self.rt.spawn(async move {
-            if let Err(m) = e.run_terminal(&cmd).await {
-                bridge::send(Msg::Failed(m));
+            match e.run_terminal(&cmd).await {
+                Ok(o) if !o.success && o.stdout.trim().is_empty() && o.stderr.trim().is_empty() => bridge::send(Msg::CommandFailed),
+                Ok(_) => {}
+                Err(m) => bridge::send(Msg::Failed(m)),
             }
         });
     }
@@ -574,15 +709,16 @@ impl App {
         });
     }
 
-    pub fn pick_file(&mut self, what: Pick) {
+    pub fn pick_files(&mut self, what: Pick) {
+        let Some(dev) = self.st.devices.active.clone() else { return };
         if self.st.dialog_open {
             return;
         }
         self.st.dialog_open = true;
-        let (name, pat) = if what == Pick::InstallApk { ("APK", "*.apk") } else { ("All files", "*.*") };
+        let (name, pat) = if what == Pick::InstallApk { ("APK", "*.apk") } else { (self.ui.tr(S::AllFiles), "*.*") };
         std::thread::spawn(move || {
-            let r = platform::pick_file(name, pat);
-            bridge::send(Msg::PickedFile(what, r));
+            let r = platform::pick_files(name, pat);
+            bridge::send(Msg::PickedFiles(what, dev, r));
         });
     }
 
@@ -596,19 +732,19 @@ impl App {
         }
     }
 
-    /// Devices advertising wireless debugging that are not connected yet, once each,
-    /// preferring the record that says the pairing screen is open.
+    /// Devices advertising wireless debugging, once each, preferring the record that says
+    /// the pairing screen is open.
     pub fn discovered(&self) -> Vec<MdnsService> {
-        let serials: Vec<&String> = self.st.devices.devices.iter().map(|d| &d.serial).collect();
         let mut out: Vec<MdnsService> = Vec::new();
         for s in &self.st.devices.discovered {
-            if serials.iter().any(|d| **d == s.address || d.contains(&s.name)) {
+            let s = MdnsService { name: device_name(&s.name).to_string(), ..s.clone() };
+            if self.st.devices.devices.iter().any(|d| d.serial.contains(&s.name)) {
                 continue;
             }
             match out.iter_mut().find(|o| o.name == s.name) {
-                Some(o) if s.service.contains("pairing") => *o = s.clone(),
+                Some(o) if s.service.contains("pairing") => *o = s,
                 Some(_) => {}
-                None => out.push(s.clone()),
+                None => out.push(s),
             }
         }
         out
@@ -617,6 +753,7 @@ impl App {
     pub fn open_pair(&mut self, name: &str) {
         self.st.pair_name = name.to_string();
         self.st.pair_poll_at = 0.0;
+        self.ui.set_field(hid("pairmodalcode", 0), "");
         self.open_modal(Modal::Pair);
     }
 
@@ -648,8 +785,7 @@ impl App {
         match m {
             Msg::Event(ev) => self.on_event(ev),
             Msg::Connect(addr, r) => {
-                self.st.wifi_busy = false;
-                self.st.wifi_result = Some(match r {
+                self.set_wifi_result(match r {
                     Ok(c) if c.outcome.success => WifiResult { ok: true, msg: self.ui.tr(S::ConnectedTo).replace("{a}", &addr), hint: None },
                     Ok(c) => WifiResult {
                         ok: false,
@@ -660,27 +796,28 @@ impl App {
                 });
             }
             Msg::Pair(addr, r) => {
-                self.st.wifi_busy = false;
-                self.st.wifi_result = Some(match r {
-                    Ok(p) if p.outcome.success => {
-                        let msg = self.ui.tr(S::Paired).replace("{a}", &addr);
-                        if self.st.modal == Some(Modal::Pair) {
-                            self.close_modal();
-                            self.toast(Icon::Check, &msg);
-                        }
-                        WifiResult { ok: true, msg, hint: None }
-                    }
-                    Ok(_) => WifiResult { ok: false, msg: self.ui.tr(S::PairFail).to_string(), hint: None },
+                let result = match r {
+                    Ok(p) if p.outcome.success => WifiResult { ok: true, msg: self.ui.tr(S::Paired).replace("{a}", &addr), hint: None },
+                    Ok(p) => WifiResult {
+                        ok: false,
+                        msg: self.ui.tr(S::PairFail).to_string(),
+                        hint: p.protocol_fault.then(|| self.ui.tr(S::ProtocolFault).to_string()),
+                    },
                     Err(e) => WifiResult { ok: false, msg: e, hint: None },
-                });
+                };
+                if result.ok {
+                    self.ui.set_field(hid("paircode", 0), "");
+                    if self.st.modal == Some(Modal::Pair) {
+                        self.close_modal();
+                    }
+                }
+                self.set_wifi_result(result);
             }
-            Msg::Scrcpy(_) | Msg::Gnirehtet(_) | Msg::Update(_) if self.is_demo() => {}
-            Msg::Scrcpy(s) => {
+            Msg::Scrcpy(..) | Msg::Gnirehtet(_) | Msg::Update(_) if self.is_demo() => {}
+            Msg::Scrcpy(s, version) => {
                 self.st.scrcpy.found = s.tool.found;
                 self.st.scrcpy.checked = true;
-                if s.tool.found {
-                    self.st.scrcpy.version = scrcpy_engine::get_local_scrcpy_version(self.st.cfg.scrcpy_path.clone()).unwrap_or_default();
-                }
+                self.st.scrcpy.version = version.unwrap_or_default();
                 if let Some(d) = s.render_drivers {
                     self.st.drivers = d.supported_drivers.iter().map(|x| (x.id.clone(), x.label.clone())).collect();
                 }
@@ -690,16 +827,50 @@ impl App {
                 self.st.gn.checked = true;
             }
             Msg::Update(u) => {
+                self.st.scrcpy.compared = u.latest_version.is_some();
                 self.st.scrcpy.latest = if u.update_available { u.latest_version } else { None };
                 if let Some(v) = u.local_version {
                     self.st.scrcpy.version = v;
                 }
             }
-            Msg::Cameras(r) => {
-                if let Ok(c) = r {
-                    self.st.cameras = c.into_iter().map(|x| (x.id, x.name)).collect();
+            Msg::Cameras(dev, r) => {
+                if self.st.devices.active.as_deref() == Some(dev.as_str()) {
+                    self.st.cameras_loading = false;
+                    match r {
+                        Ok(c) if c.is_empty() => self.report(self.ui.tr(S::NoCameras)),
+                        Ok(c) => {
+                            // A lens chosen on another device may not exist on this one.
+                            if self.st.cfg.camera_id.as_ref().is_some_and(|id| !id.is_empty() && !c.iter().any(|x| &x.id == id)) {
+                                self.st.cfg.camera_id = None;
+                                self.cfg_changed();
+                            }
+                            self.st.cameras = c.into_iter().map(|x| (x.id, x.name)).collect();
+                        }
+                        Err(m) => self.report(&m),
+                    }
+                    if self.st.menu.as_ref().is_some_and(|m| m.target == MenuTarget::CameraId) {
+                        self.fill_menu(MenuTarget::CameraId);
+                    }
                 }
             }
+            Msg::SharingSwitched(dev, error) => {
+                self.st.sharing_busy.remove(&dev);
+                if let Some(m) = error {
+                    self.report(&m);
+                }
+            }
+            Msg::StartFailed(dev, m) => {
+                self.st.running.remove(&dev);
+                self.report(&m);
+            }
+            Msg::Refreshed(r) => match r {
+                Ok(r) if r.added.is_empty() && r.removed.is_empty() => {
+                    let line = format!("[SYSTEM] {}", self.ui.tr(S::LogFound).replace("{a}", &r.count.to_string()));
+                    self.log_line(&line);
+                }
+                Ok(_) => {}
+                Err(m) => self.report(&m),
+            },
             Msg::PickedFolder(what, path) => {
                 self.st.dialog_open = false;
                 if let Some(p) = path {
@@ -713,66 +884,105 @@ impl App {
                             self.st.cfg.scrcpy_path = Some(p.clone());
                             self.ui.set_field(hid("toolspath", 0), &p);
                             self.cfg_changed();
-                            self.flush_cfg();
-                            self.check_tools();
                         }
                         _ => {}
                     }
                 }
             }
-            Msg::PickedFile(what, path) => {
+            Msg::PickedFiles(what, dev, paths) => {
                 self.st.dialog_open = false;
-                if let (Some(p), Some(dev)) = (path, self.st.devices.active.clone()) {
-                    let cp = self.st.cfg.scrcpy_path.clone();
-                    self.rt.spawn(async move {
-                        let r = if what == Pick::InstallApk { scrcpy_engine::install_apk(dev, p, cp).await } else { scrcpy_engine::push_file(dev, p, cp).await };
-                        match r {
-                            Ok(o) => bridge::send(Msg::Outcome(what, o.success, o.message)),
-                            Err(m) => bridge::send(Msg::Failed(m)),
-                        }
-                    });
+                if !paths.is_empty() {
+                    self.send_files(dev, paths.into_iter().map(|p| (what, p)).collect());
                 }
             }
-            Msg::Outcome(what, ok, text) => {
-                if what == Pick::KillAdb {
+            Msg::FileDone(what, name, r) => {
+                let (ok, text) = match r {
+                    Ok(o) => (o.success, o.message),
+                    Err(m) => (false, m),
+                };
+                self.log_line(&format!("[ADB] {}: {}", name, text));
+                let (icon, s) = match (ok, what == Pick::InstallApk) {
+                    (true, true) => (Icon::Check, S::TInstalled),
+                    (true, false) => (Icon::Check, S::TSent),
+                    (false, true) => (Icon::Alert, S::TInstallFailed),
+                    (false, false) => (Icon::Alert, S::TSendFailed),
+                };
+                self.toast(icon, &self.ui.tr(s).replace("{a}", &name));
+            }
+            Msg::AdbRestarted(r) => match r {
+                Ok(o) if o.success => {
                     self.toast(Icon::Sync, self.ui.tr(S::TAdb));
-                } else if ok {
-                    let s = if what == Pick::InstallApk { S::TInstalled } else { S::TSent };
-                    self.toast(Icon::Check, self.ui.tr(s));
-                } else {
-                    self.toast(Icon::Alert, &text);
+                    self.settle_devices();
                 }
-            }
+                Ok(o) => self.report(&o.message),
+                Err(m) => self.report(&m),
+            },
             Msg::Saved(r) => match r {
-                Ok(_) => self.toast(Icon::Download, self.ui.tr(S::TSaved)),
+                Ok(path) => {
+                    self.log_line(&format!("[SYSTEM] {}: {}", self.ui.tr(S::TSaved), path));
+                    self.toast(Icon::Download, self.ui.tr(S::TSaved));
+                }
                 Err(m) => self.toast(Icon::Alert, &m),
             },
-            Msg::Failed(text) => {
-                let line = format!("[SYSTEM] {}", text);
-                self.log_line(&line);
-                self.toast(Icon::Alert, &text);
-            }
+            Msg::Failed(text) => self.report(&text),
+            Msg::CommandFailed => self.log_line(&format!("[SYSTEM] {}", self.ui.tr(S::LogCommandFailed))),
             Msg::Download(kind, ok) => {
                 match kind {
                     DownloadKind::Scrcpy => self.st.scrcpy.downloading = false,
                     DownloadKind::Gnirehtet => self.st.gn.downloading = false,
                 }
                 if ok {
-                    self.check_tools();
+                    // The download lands next to the application: a custom folder would keep hiding it.
+                    let hides_it = |dir: &String| std::path::Path::new(dir).join("scrcpy.exe").is_file();
+                    if kind == DownloadKind::Scrcpy && self.st.cfg.scrcpy_path.as_ref().is_some_and(hides_it) {
+                        self.st.cfg.scrcpy_path = None;
+                        self.ui.set_field(hid("toolspath", 0), "");
+                        self.toast(Icon::Folder, self.ui.tr(S::TToolsReset));
+                        self.cfg_changed();
+                        self.flush_cfg();
+                    } else {
+                        self.check_tools();
+                    }
+                    if kind == DownloadKind::Scrcpy {
+                        self.settle_devices();
+                    }
                 }
             }
         }
     }
 
+    /// Shows how a connection or a pairing went: in its dialog, or as a toast once that is closed.
+    fn set_wifi_result(&mut self, r: WifiResult) {
+        self.st.wifi_busy = false;
+        if !self.st.modal_open || !matches!(self.st.modal, Some(Modal::Wifi | Modal::Pair)) {
+            self.toast(if r.ok { Icon::Check } else { Icon::Alert }, &r.msg);
+        }
+        self.st.wifi_result = Some(r);
+    }
+
     fn on_event(&mut self, ev: Event) {
         match ev {
-            Event::Log(s) => self.log_line(&s),
+            Event::Log(s) => {
+                self.log_line(&s);
+                // The log is the only place the engine says how a screenshot or a session went.
+                match s.as_str() {
+                    "[SYSTEM] Screenshot copied to clipboard" => self.toast(Icon::Shot, self.ui.tr(S::TShot)),
+                    "[SYSTEM] Screenshot failed" => self.toast(Icon::Alert, self.ui.tr(S::TShotFailed)),
+                    l if l.starts_with("[SYSTEM] Scrcpy process exited") => self.st.exit_error = !l.ends_with("exit code: 0"),
+                    // The engine tries again with another audio codec: the session goes on.
+                    l if l.starts_with("[SYSTEM] Default audio codec failed") => self.st.exit_error = false,
+                    _ => {}
+                }
+            }
             Event::SessionStatus { device, running } => {
                 if running {
                     let mode = self.st.cfg.session_mode.clone();
                     self.st.running.entry(device).or_insert(mode);
                 } else {
                     self.st.running.remove(&device);
+                    if std::mem::take(&mut self.st.exit_error) {
+                        self.toast(Icon::Alert, self.ui.tr(S::TExitError));
+                    }
                     if self.st.devices.active.as_deref() == Some(device.as_str()) {
                         self.st.dirty_restart = false;
                     }
@@ -810,34 +1020,41 @@ impl App {
             Event::RelayDown => {
                 self.st.sharing.clear();
                 self.st.relay = false;
+                self.toast(Icon::Alert, self.ui.tr(S::TDisabled));
             }
-            Event::DevicesChanged(snap) => {
-                let stale = snap.active.as_ref().is_none_or(|a| !snap.devices.iter().any(|d| &d.serial == a));
-                let first = snap.devices.first().map(|d| d.serial.clone());
-                self.st.devices = snap;
-                if let (true, Some(serial)) = (stale, first) {
+            // The payloads can be older than a choice made meanwhile: the engine has the last word.
+            Event::DevicesChanged(_) => {
+                self.set_devices(self.engine.devices());
+                let first = self.st.devices.devices.first().map(|d| d.serial.clone());
+                if let (None, Some(serial)) = (&self.st.devices.active, first) {
                     self.select_device(serial);
                 }
             }
-            Event::DeviceAdded { .. } | Event::DeviceRemoved { .. } => {}
+            Event::DeviceAdded { serial } => self.log_line(&format!("[SYSTEM] {}", self.ui.tr(S::LogAdded).replace("{a}", &serial))),
+            Event::DeviceRemoved { serial } => self.log_line(&format!("[SYSTEM] {}", self.ui.tr(S::LogRemoved).replace("{a}", &serial))),
             Event::DevicesSyncing(b) => self.st.syncing = b,
-            Event::SettingsChanged(s) => {
+            Event::SettingsChanged(_) => {
+                self.st.settings = self.engine.settings();
                 if self.st.cfg_dirty_at.is_none() {
-                    self.st.cfg = s.config.clone();
+                    self.st.cfg = self.st.settings.config.clone();
                 }
-                self.st.settings = *s;
             }
         }
     }
 
     pub fn on_hotkey(&mut self, id: i32) {
         match id {
-            platform::HK_SHOT => self.engine.screenshot_active(),
+            platform::HK_SHOT => self.screenshot(),
             platform::HK_CENTER => self.engine.recenter_active(),
             #[cfg(windows)]
             platform::HK_DRAG => scrcpy_engine::grab::toggle(),
             _ => {}
         }
+    }
+
+    pub fn screenshot(&self) {
+        let e = self.engine.clone();
+        self.rt.spawn_blocking(move || e.screenshot_active());
     }
 
     pub fn handle_inputs(&mut self, ins: Vec<Input>, now: f64) {
@@ -881,6 +1098,16 @@ impl App {
                     self.ui.window_focused = f;
                 }
                 Input::Hotkey(id) => self.on_hotkey(id),
+                Input::Files(paths) if paths.is_empty() => {}
+                Input::Files(paths) => {
+                    let what = |p: &str| if p.to_lowercase().ends_with(".apk") { Pick::InstallApk } else { Pick::PushFile };
+                    match self.st.devices.active.clone() {
+                        Some(dev) => self.send_files(dev, paths.into_iter().map(|p| (what(&p), p)).collect()),
+                        None => self.toast(Icon::Alert, self.ui.tr(S::NoSelected)),
+                    }
+                }
+                // A device leaving while it shares the connection must still be noticed.
+                Input::Minimized(m) => self.engine.set_monitoring_paused(m && self.st.sharing.is_empty()),
                 Input::Resized | Input::Dpi | Input::Wake => {}
             }
         }
@@ -966,8 +1193,10 @@ impl App {
     /// Applies the settings that wait for the debounce, and expires toasts.
     pub fn housekeeping(&mut self, now: f64) {
         if let Some(t) = self.st.cfg_dirty_at {
-            if now - t > 250.0 {
+            if now - t > SAVE_DELAY {
                 self.flush_cfg();
+            } else {
+                self.ui.wake_at(t + SAVE_DELAY + 1.0);
             }
         }
         self.st.toasts.retain(|t| now - t.born < 3200.0);
@@ -986,5 +1215,36 @@ impl App {
 
     pub fn field_default(&mut self, id: Id, text: &str) {
         self.ui.fields.entry(id).or_insert_with(|| FieldState::with(text));
+    }
+}
+
+/// The mDNS name without the " (2)" added when a device is announced again before its
+/// previous record has expired.
+fn device_name(name: &str) -> &str {
+    match name.rsplit_once(" (") {
+        Some((base, n)) if n.strip_suffix(')').is_some_and(|n| n.parse::<u32>().is_ok()) => base,
+        _ => name,
+    }
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit(['\\', '/']).find(|p| !p.is_empty()).unwrap_or(path).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{device_name, file_name};
+
+    #[test]
+    fn a_device_announced_twice_keeps_one_name() {
+        assert_eq!(device_name("adb-R58M70ZK3QX-aBcDeF (2)"), "adb-R58M70ZK3QX-aBcDeF");
+        assert_eq!(device_name("adb-R58M70ZK3QX-aBcDeF"), "adb-R58M70ZK3QX-aBcDeF");
+        assert_eq!(device_name("Living room (TV)"), "Living room (TV)");
+    }
+
+    #[test]
+    fn a_path_is_shown_by_its_last_part() {
+        assert_eq!(file_name("C:\\a\\one.apk"), "one.apk");
+        assert_eq!(file_name("C:\\a\\folder\\"), "folder");
     }
 }

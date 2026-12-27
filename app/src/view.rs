@@ -12,11 +12,16 @@ use crate::ui::*;
 use scrcpy_engine::Device;
 
 pub const SIDE_W: f32 = 272.0;
+/// Height of the shortcuts card.
+const KEYS_H: f32 = 282.0;
 /// Height of the bottom bar.
 pub const BAR_H: f32 = 52.0;
 pub const F14S: Font = Font::ui(28, 600);
 pub const F135S: Font = Font::ui(27, 600);
+/// What scrcpy paints around the picture when no colour is given.
+const SCRCPY_BACKGROUND: &str = "#222222";
 pub const FPS_STEPS: [u32; 9] = [0, 15, 24, 30, 45, 60, 90, 120, 144];
+const VD_PRESETS: [(u32, u32, &str); 4] = [(1920, 1080, "1080p"), (2560, 1440, "1440p"), (3840, 2160, "4K"), (2560, 1080, "21:9")];
 pub const RES_STEPS: [u32; 7] = [3840, 2560, 1920, 1600, 1280, 1024, 800];
 
 pub struct Col {
@@ -286,17 +291,42 @@ impl App {
         self.ui.sc.icon_rot(Icon::Refresh, rb.cx(), rb.cy(), 18.0, p.text2.mix(p.text, hv), rot);
         self.ui.tip(id, rb, self.ui.tr(S::Refresh));
         if resp.clicked {
-            let e = self.engine.clone();
-            self.rt.spawn(async move {
-                let _ = e.refresh_devices().await;
-            });
+            self.refresh_devices();
         }
         y += 40.0;
 
+        let keys = RectF::new(x, h - 16.0 - KEYS_H, w, KEYS_H);
+        y = self.draw_device_list(x, y, w, keys.y - 12.0 - 40.0 - 10.0) + 10.0;
+
+        let wr = RectF::new(x, y, w, 40.0);
+        if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true) {
+            self.open_modal(Modal::Wifi);
+        }
+        self.draw_keys(keys);
+    }
+
+    /// The connected devices, then those found on the network, scrolling once they no longer
+    /// fit above `limit`. Returns where the list ends.
+    fn draw_device_list(&mut self, x: f32, top: f32, w: f32, limit: f32) -> f32 {
+        let p = self.ui.pal;
+
         let devices = self.st.devices.devices.clone();
+        let disc = self.discovered();
+        let lines = self.ui.text.wrap(T12, self.ui.tr(S::NoDevicesHint), w - 40.0);
+        let bh = 22.0 + 44.0 + 14.0 + 20.0 + lines.len() as f32 * 16.0 + 18.0;
+        let known_h = if devices.is_empty() { bh + 4.0 } else { devices.len() as f32 * 58.0 };
+        let found_h = if disc.is_empty() { 0.0 } else { 34.0 + disc.len() as f32 * 56.0 - 6.0 };
+        let content = known_h + found_h;
+        let view = RectF::new(0.0, top, SIDE_W - 1.0, content.min(limit - top));
+        let max_scroll = content - view.h;
+        if self.ui.wheel != 0.0 && self.ui.hover_rect(view) {
+            self.st.side_scroll -= self.ui.wheel * 58.0;
+        }
+        self.st.side_scroll = self.st.side_scroll.clamp(0.0, max_scroll);
+        let mut y = top - self.st.side_scroll;
+        // The selection ring reaches just outside the first row.
+        self.ui.sc.clip(view.inset_xy(0.0, -3.0));
         if devices.is_empty() {
-            let lines = self.ui.text.wrap(T12, self.ui.tr(S::NoDevicesHint), w - 40.0);
-            let bh = 22.0 + 44.0 + 14.0 + 20.0 + lines.len() as f32 * 16.0 + 18.0;
             let r = RectF::new(x, y, w, bh);
             self.ui.sc.stroke(r, 14.0, 1.0, p.line_strong);
             let t = RectF::new(r.cx() - 22.0, r.y + 22.0, 44.0, 44.0);
@@ -314,8 +344,6 @@ impl App {
                 y += 58.0;
             }
         }
-
-        let disc = self.discovered();
         if !disc.is_empty() {
             y += 10.0;
             let t = self.ui.tr(S::OnNetwork);
@@ -337,14 +365,13 @@ impl App {
                 y += 56.0;
             }
         }
-        y += 10.0 - if disc.is_empty() { 0.0 } else { 6.0 };
-
-        let wr = RectF::new(x, y, w, 40.0);
-        if self.ui.button(hid("addwifi", 0), wr, self.ui.tr(S::AddWifi), Some(Icon::Wifi), Kind::Primary, true) {
-            self.open_modal(Modal::Wifi);
+        self.ui.sc.unclip();
+        if max_scroll > 0.0 {
+            let th = (view.h * view.h / content).max(24.0);
+            let ty = view.y + self.st.side_scroll / max_scroll * (view.h - th);
+            self.ui.sc.fill(RectF::new(view.right() - 7.0, ty, 4.0, th), 2.0, p.text3.alpha(0.55));
         }
-        let ch = 282.0;
-        self.draw_keys(RectF::new(x, h - 16.0 - ch, w, ch));
+        view.bottom()
     }
 
     fn draw_device_item(&mut self, r: RectF, d: &Device) {
@@ -365,7 +392,7 @@ impl App {
         }
         let tile = RectF::new(r.x + 10.0, r.y + 9.0, 36.0, 36.0);
         self.ui.sc.fill(tile, 10.0, p.surface3.mix(p.accent_soft2, st));
-        let label = d.friendly_name.clone().or_else(|| d.model.clone()).unwrap_or_else(|| d.serial.clone());
+        let label = d.label().to_string();
         let is_tv = label.to_lowercase().contains("tv") || label.to_lowercase().contains("shield");
         self.ui.sc.icon(if is_tv { Icon::Tv } else { Icon::Phone }, tile.cx(), tile.cy(), 18.0, p.text2.mix(p.accent_ink, st));
         if running {
@@ -454,7 +481,7 @@ impl App {
         if let Some(i) = self.ui.seg(hid("modeseg", 0), seg, &items, cur, running.is_none(), false) {
             self.st.cfg.session_mode = modes[i].to_string();
             self.cfg_changed();
-            if i == 1 && self.st.cameras.is_empty() {
+            if i == 1 {
                 self.load_cameras();
             }
         }
@@ -464,10 +491,9 @@ impl App {
         self.ui.sc.stroke(qa, 12.0, 1.0, p.card_bd);
         let mut x = qa.x + 4.0;
         let bw = 34.0;
-        let mirror_running = running.as_deref() == Some("mirror");
         let borderless = self.st.cfg.borderless.unwrap_or(false);
         let acts: [(Icon, S, bool, u8); 5] = [
-            (Icon::Shot, S::QaShot, mirror_running, 0),
+            (Icon::Shot, S::QaShot, running.is_some(), 0),
             (Icon::Target, S::QaCenter, running.is_some(), 1),
             (Icon::Move, S::QaDrag, running.is_some() && borderless, 2),
             (Icon::Upload, S::QaPush, dev.is_some(), 3),
@@ -490,7 +516,7 @@ impl App {
         let max = qa.x - tx - 16.0;
         match &dev {
             Some(d) => {
-                let label = d.friendly_name.clone().or_else(|| d.model.clone()).unwrap_or_else(|| d.serial.clone());
+                let label = d.label().to_string();
                 self.ui.label_fit(T18S, &label, tx, r.y + 12.0, max, p.text);
                 let cy = r.y + 35.0;
                 let mut mx = tx;
@@ -534,25 +560,11 @@ impl App {
 
     fn quick_action(&mut self, act: u8) {
         match act {
-            0 => {
-                self.engine.screenshot_active();
-                self.toast(Icon::Shot, self.ui.tr(S::TShot));
-            }
+            0 => self.screenshot(),
             1 => self.engine.recenter_active(),
-            2 => self.toast(Icon::Move, self.ui.tr(S::TDrag)),
-            #[cfg(windows)]
-            3 | 4 => {}
-            _ => {}
-        }
-        if act == 2 {
-            #[cfg(windows)]
-            scrcpy_engine::grab::toggle();
-        }
-        if act == 3 {
-            self.pick_file(Pick::PushFile);
-        }
-        if act == 4 {
-            self.pick_file(Pick::InstallApk);
+            2 => self.grab_window(),
+            3 => self.pick_files(Pick::PushFile),
+            _ => self.pick_files(Pick::InstallApk),
         }
     }
 
@@ -566,10 +578,10 @@ impl App {
 
         let row = c.take(32.0);
         self.ui.label(T13, self.ui.tr(S::Codec), row.x, row.cy(), p.text);
-        let codecs = ["h264", "h265", "av1"];
+        let codecs = ["h264", "h265", "av1", "vp8", "vp9"];
         let cur = codecs.iter().position(|x| Some(*x) == self.st.cfg.codec.as_deref()).unwrap_or(0);
-        let sr = RectF::new(row.right() - 192.0, row.y, 192.0, 32.0);
-        if let Some(i) = self.ui.seg(hid("codecseg", 0), sr, &[(None, "H.264"), (None, "H.265"), (None, "AV1")], cur, true, false) {
+        let sr = RectF::new(row.right() - 230.0, row.y, 230.0, 32.0);
+        if let Some(i) = self.ui.seg(hid("codecseg", 0), sr, &[(None, "H.264"), (None, "H.265"), (None, "AV1"), (None, "VP8"), (None, "VP9")], cur, true, false) {
             self.st.cfg.codec = Some(codecs[i].to_string());
             self.cfg_changed();
         }
@@ -638,7 +650,8 @@ impl App {
         self.field_default(id, self.st.cfg.record_path.clone().unwrap_or_default().as_str());
         let bw = 80.0;
         let fr = RectF::new(row.x, row.y, row.w, 32.0);
-        if self.ui.text_field(id, fr, "Videos", Some(Icon::Folder), M12, FieldMode::enabled(rec)) {
+        let videos = self.st.videos_dir.clone();
+        if self.ui.text_field(id, fr, &videos, Some(Icon::Folder), M12, FieldMode::enabled(rec)) {
             let t = self.ui.field_text(id).to_string();
             self.st.cfg.record_path = if t.is_empty() { None } else { Some(t) };
             self.cfg_changed();
@@ -664,21 +677,27 @@ impl App {
         swrow!(self, row, self.ui.tr(S::RememberPos), remember_window_position, true, true);
         let row = c.take(32.0);
         self.ui.label(T13, self.ui.tr(S::Background), row.x, row.cy(), p.text);
-        let hexcur = self.st.cfg.background_color.clone().unwrap_or_else(|| "#000000".into());
-        let col = parse_hex(&hexcur).unwrap_or(Color::rgb(0));
-        let sw = RectF::new(row.right() - 80.0 - 8.0 - 26.0, row.cy() - 13.0, 26.0, 26.0);
-        self.ui.sc.fill(sw, 8.0, col);
-        self.ui.sc.stroke(sw, 8.0, 1.0, p.line_strong);
         let id = hid("bgcolor", 0);
-        self.field_default(id, &hexcur);
+        let hexcur = self.st.cfg.background_color.clone().unwrap_or_default();
+        // Whatever was typed but could not be used makes way for the colour really set.
+        if self.ui.focus != Some(id) {
+            self.ui.set_field(id, &hexcur);
+        }
+        let sw = RectF::new(row.right() - 80.0 - 8.0 - 26.0, row.cy() - 13.0, 26.0, 26.0);
+        self.ui.sc.fill(sw, 8.0, parse_hex(&hexcur).or(parse_hex(SCRCPY_BACKGROUND)).unwrap_or(p.surface));
+        self.ui.sc.stroke(sw, 8.0, 1.0, p.line_strong);
         let fr = RectF::new(row.right() - 80.0, row.cy() - 14.0, 80.0, 28.0);
-        if self.ui.text_field(id, fr, "#000000", None, M115, FieldMode::Normal) {
+        if self.ui.text_field(id, fr, SCRCPY_BACKGROUND, None, M115, FieldMode::Normal) {
             let t = self.ui.field_text(id).to_string();
-            if parse_hex(&t).is_some() && t.len() == 7 {
-                self.st.cfg.background_color = Some(t);
+            if t.is_empty() {
+                self.st.cfg.background_color = None;
+                self.cfg_changed();
+            } else if let Some(c) = parse_hex(&t) {
+                self.st.cfg.background_color = Some(format!("#{:06x}", c.hex()));
                 self.cfg_changed();
             }
         }
+        self.ui.tip(hid("bgtip", 0), sw, self.ui.tr(S::BackgroundTip));
     }
 
     fn draw_control(&mut self, r: RectF) {
@@ -731,8 +750,8 @@ impl App {
                 let row = c.take(32.0);
                 let val = self.menu_label(MenuTarget::ResCam);
                 self.select("rescam", RectF::new(row.x, row.y, half, 32.0), self.ui.tr(S::Size), &val, MenuTarget::ResCam, true);
-                let val = self.menu_label(MenuTarget::CameraAr);
-                self.select("cameraar", RectF::new(row.x + half + 12.0, row.y, half, 32.0), self.ui.tr(S::Aspect), &val, MenuTarget::CameraAr, true);
+                let val = self.menu_label(MenuTarget::Rotation);
+                self.select("rotationcam", RectF::new(row.x + half + 12.0, row.y, half, 32.0), self.ui.tr(S::Rotation), &val, MenuTarget::Rotation, true);
                 let row = c.take(30.0);
                 let z = self.st.cfg.camera_zoom.unwrap_or(1.0);
                 self.ui.label(T13, self.ui.tr(S::Zoom), row.x, row.cy(), p.text);
@@ -754,32 +773,36 @@ impl App {
                 let mut c = Col::new(inner_x, r.y + 42.0, inner_w, 10.0);
                 let row = c.take(48.0);
                 let bw = (row.w - 16.0) / 3.0;
-                let defs: [(S, &str, u32); 3] = [(S::Width, "vdw", self.st.cfg.vd_width.unwrap_or(1920)), (S::Height, "vdh", self.st.cfg.vd_height.unwrap_or(1080)), (S::Density, "vdd", self.st.cfg.vd_dpi.unwrap_or(420))];
-                for (i, (lab, key, val)) in defs.iter().enumerate() {
+                let c0 = &self.st.cfg;
+                let defs = [(S::Width, "vdw", c0.vd_width.unwrap_or(1920), 240), (S::Height, "vdh", c0.vd_height.unwrap_or(1080), 240), (S::Density, "vdd", c0.vd_dpi.unwrap_or(420), 72)];
+                for (i, (lab, key, val, low)) in defs.iter().enumerate() {
                     let br = RectF::new(row.x + i as f32 * (bw + 8.0), row.y, bw, 48.0);
                     let id = hid(key, 0);
                     self.st.digit_fields.insert(id);
                     if self.ui.focus != Some(id) {
-                        self.ui.set_field(id, &val.to_string());
+                        // A value left half typed would be refused by the device.
+                        if val < low {
+                            self.set_vd(i, *low);
+                        }
+                        self.ui.set_field(id, &val.max(low).to_string());
                     }
                     if self.field_box(id, br, self.ui.tr(*lab)) {
                         let v: u32 = self.ui.field_text(id).parse().unwrap_or(0);
                         if v > 0 {
-                            match i {
-                                0 => self.st.cfg.vd_width = Some(v.min(8192)),
-                                1 => self.st.cfg.vd_height = Some(v.min(8192)),
-                                _ => self.st.cfg.vd_dpi = Some(v.min(1200)),
-                            }
-                            self.cfg_changed();
+                            self.set_vd(i, v);
                         }
                     }
                 }
-                let row = c.take(30.0);
-                swrow!(self, row, self.ui.tr(S::Flex), flex_display, false, true);
                 let row = c.take(32.0);
-                self.ui.label(T13, self.ui.tr(S::MaxSize), row.x, row.cy(), p.text);
+                let half = (row.w - 12.0) / 2.0;
+                swrow!(self, RectF::new(row.x, row.y, half, 32.0), self.ui.tr(S::Flex), flex_display, false, true);
+                let val = self.menu_label(MenuTarget::Rotation);
+                self.select("rotationvd", RectF::new(row.x + half + 12.0, row.y, half, 32.0), self.ui.tr(S::Rotation), &val, MenuTarget::Rotation, true);
+                let row = c.take(32.0);
+                let val = self.menu_label(MenuTarget::VdPreset);
+                self.select("vdpreset", RectF::new(row.x, row.y, half, 32.0), self.ui.tr(S::Preset), &val, MenuTarget::VdPreset, true);
                 let val = self.menu_label(MenuTarget::Res);
-                self.select("resd", RectF::new(row.right() - 150.0, row.y, 150.0, 32.0), "", &val, MenuTarget::Res, true);
+                self.select("resd", RectF::new(row.x + half + 12.0, row.y, half, 32.0), self.ui.tr(S::MaxSize), &val, MenuTarget::Res, true);
             }
             _ => {
                 self.ui.card_header(r, Icon::Cast, self.ui.tr(S::Display));
@@ -794,6 +817,16 @@ impl App {
                 self.select("rotation", RectF::new(f.x, f.y + 24.0, f.w, 32.0), "", &val, MenuTarget::Rotation, true);
             }
         }
+    }
+
+    /// Sets the virtual display's width, height or density.
+    fn set_vd(&mut self, what: usize, v: u32) {
+        match what {
+            0 => self.st.cfg.vd_width = Some(v.min(8192)),
+            1 => self.st.cfg.vd_height = Some(v.min(8192)),
+            _ => self.st.cfg.vd_dpi = Some(v.min(1200)),
+        }
+        self.cfg_changed();
     }
 
     fn draw_net(&mut self, r: RectF) {
@@ -811,7 +844,7 @@ impl App {
         y += 9.0;
         let dev = self.st.devices.active.clone();
         let on = dev.as_ref().is_some_and(|d| self.st.sharing.contains(d));
-        let enabled = dev.is_some() && self.st.gn.found;
+        let enabled = dev.as_ref().is_some_and(|d| !self.st.sharing_busy.contains(d)) && self.st.gn.found;
         let row = RectF::new(x, y, w, 30.0);
         if self.ui.switch_row(hid("share", 0), row, self.ui.tr(S::ShareOn), on, enabled, T125) {
             self.toggle_sharing();
@@ -845,7 +878,11 @@ impl App {
         let rows = [(S::ScShot, "S"), (S::ScCenter, "C"), (S::ScDrag, "W")];
         for (i, (lab, key)) in rows.iter().enumerate() {
             let cy = r.y + 56.0 + i as f32 * 28.0;
-            self.ui.label(T125, self.ui.tr(*lab), r.x + 15.0, cy, p.text2);
+            let free = self.st.hotkeys[i];
+            self.ui.label(T125, self.ui.tr(*lab), r.x + 15.0, cy, if free { p.text2 } else { p.warn });
+            if !free {
+                self.ui.tip(hid("hotkeytaken", i as u64), RectF::new(r.x, cy - 14.0, r.w, 28.0), self.ui.tr(S::HotkeyTaken));
+            }
             let keys = ["Ctrl", "Alt", "Shift", key];
             let widths: Vec<f32> = keys.iter().map(|k| (self.ui.width(M11, k) + 12.0).max(22.0)).collect();
             let mut kx = r.right() - 15.0 - widths.iter().sum::<f32>() - 3.0 * 4.0;
@@ -919,9 +956,7 @@ impl App {
                 v
             }
             MenuTarget::ResCam => {
-                let mut v = vec![("0".to_string(), "1920x1080".to_string())];
-                v.extend(RES_STEPS.iter().map(|r| (r.to_string(), cam_size(&r.to_string()).to_string())));
-                v
+                RES_STEPS.iter().map(|r| (r.to_string(), cam_size(&r.to_string()).to_string())).collect()
             }
             MenuTarget::Rotation => vec![("0".into(), tr(S::RotDefault)), ("90".into(), "90\u{b0}".into()), ("180".into(), "180\u{b0}".into()), ("270".into(), "270\u{b0}".into()), ("flip0".into(), tr(S::RotMirror))],
             MenuTarget::CameraId => {
@@ -929,7 +964,7 @@ impl App {
                 v.extend(self.st.cameras.iter().cloned());
                 v
             }
-            MenuTarget::CameraAr => vec![("0".into(), tr(S::Sensor)), ("4:3".into(), "4:3".into()), ("16:9".into(), "16:9".into()), ("16:10".into(), "16:10".into()), ("1:1".into(), "1:1".into())],
+            MenuTarget::VdPreset => VD_PRESETS.iter().map(|(w, h, name)| (format!("{}x{}", w, h), name.to_string())).collect(),
             MenuTarget::Lang => vec![("en".into(), "English".into()), ("fr".into(), "Fran\u{e7}ais".into())],
         }
     }
@@ -939,10 +974,12 @@ impl App {
         match t {
             MenuTarget::Renderer => c.render_driver.clone().unwrap_or_else(|| "auto".into()),
             MenuTarget::AudioCodec => c.audio_codec.clone().unwrap_or_else(|| "auto".into()),
-            MenuTarget::Res | MenuTarget::ResCam => c.res.clone().unwrap_or_else(|| "0".into()),
+            MenuTarget::Res => c.res.clone().unwrap_or_else(|| "0".into()),
+            // With no size chosen, the engine films in 1080p.
+            MenuTarget::ResCam => c.res.clone().filter(|r| r != "0").unwrap_or_else(|| "1920".into()),
+            MenuTarget::VdPreset => format!("{}x{}", c.vd_width.unwrap_or(1920), c.vd_height.unwrap_or(1080)),
             MenuTarget::Rotation => c.rotation.clone().unwrap_or_else(|| "0".into()),
             MenuTarget::CameraId => c.camera_id.clone().unwrap_or_default(),
-            MenuTarget::CameraAr => c.camera_ar.clone().unwrap_or_else(|| "0".into()),
             MenuTarget::Lang => if self.st.lang == Lang::Fr { "fr".into() } else { "en".into() },
         }
     }
@@ -950,7 +987,11 @@ impl App {
     pub fn menu_label(&self, t: MenuTarget) -> String {
         let cur = self.menu_value(t);
         let items = self.menu_items(t);
-        items.iter().find(|i| i.0 == cur).map(|i| i.1.clone()).unwrap_or(cur)
+        match items.iter().find(|i| i.0 == cur) {
+            Some(i) => i.1.clone(),
+            None if t == MenuTarget::VdPreset => self.ui.tr(S::Custom).to_string(),
+            None => cur,
+        }
     }
 
     pub fn select(&mut self, key: &str, r: RectF, prefix: &str, value: &str, t: MenuTarget, enabled: bool) {
@@ -959,10 +1000,19 @@ impl App {
             if t == MenuTarget::CameraId && self.st.cameras.is_empty() {
                 self.load_cameras();
             }
-            let items = self.menu_items(t);
-            let cur = self.menu_value(t);
-            let selected = items.iter().position(|i| i.0 == cur).unwrap_or(0);
-            self.st.menu = Some(Menu { target: t, anchor: r, items, selected, hot: selected });
+            self.st.menu = Some(Menu { target: t, anchor: r, items: Vec::new(), selected: None, hot: 0 });
+            self.fill_menu(t);
+        }
+    }
+
+    /// Puts the current choices in the open menu.
+    pub fn fill_menu(&mut self, t: MenuTarget) {
+        let items = self.menu_items(t);
+        let cur = self.menu_value(t);
+        if let Some(m) = &mut self.st.menu {
+            m.selected = items.iter().position(|i| i.0 == cur);
+            m.hot = m.selected.unwrap_or(0);
+            m.items = items;
         }
     }
 
@@ -974,7 +1024,11 @@ impl App {
             MenuTarget::Res | MenuTarget::ResCam => c.res = Some(v.to_string()),
             MenuTarget::Rotation => c.rotation = Some(v.to_string()),
             MenuTarget::CameraId => c.camera_id = Some(v.to_string()),
-            MenuTarget::CameraAr => c.camera_ar = Some(v.to_string()),
+            MenuTarget::VdPreset => {
+                if let Some((w, h, _)) = VD_PRESETS.iter().find(|(w, h, _)| format!("{}x{}", w, h) == v) {
+                    (c.vd_width, c.vd_height) = (Some(*w), Some(*h));
+                }
+            }
             MenuTarget::Lang => {
                 self.st.lang = if v == "fr" { Lang::Fr } else { Lang::En };
                 self.ui.lang = self.st.lang;
