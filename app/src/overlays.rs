@@ -600,7 +600,7 @@ impl App {
         x = x.min(win.w - w - 10.0).max(8.0);
         let below = m.anchor.bottom() + 6.0 + h < win.h - 4.0;
         let y = if below { m.anchor.bottom() + 6.0 } else { (m.anchor.y - h - 6.0).max(8.0) };
-        let r = RectF::new(x, y, w, h);
+        let r = self.ui.on_pixels(RectF::new(x, y, w, h));
         let items = m.items.clone();
         let selected = m.selected;
         let target = m.target;
@@ -652,7 +652,7 @@ impl App {
                 self.ui.animating = true;
             }
             let w = (self.ui.width(T125S, text) + 58.0).min(win.w - 40.0);
-            let r = RectF::new(win.w - 18.0 - w, y - 40.0 + (1.0 - a) * 10.0, w, 40.0);
+            let r = self.ui.on_pixels(RectF::new(win.w - 18.0 - w, y - 40.0 + (1.0 - a) * 10.0, w, 40.0));
             self.ui.sc.shadow(r.offset(0.0, 6.0), 12.0, 18.0, p.shadow.alpha(a));
             self.ui.sc.fill(r, 12.0, p.tooltip_bg.alpha(a));
             self.ui.sc.icon(*icon, r.x + 22.0, r.cy(), 16.0, p.accent.alpha(a));

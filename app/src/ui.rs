@@ -767,13 +767,23 @@ impl Ui {
 
     // Overlays that every screen shares.
 
+    /// The same rectangle with its edges on whole screen pixels: between two of them, a floating
+    /// box gets a grey fringe that reads as blur.
+    pub fn on_pixels(&self, r: RectF) -> RectF {
+        let s = self.text.scale;
+        let at = |v: f32| (v * s).round() / s;
+        let (x, y) = (at(r.x), at(r.y));
+        RectF::new(x, y, at(r.right()) - x, at(r.bottom()) - y)
+    }
+
     pub fn draw_tooltip(&mut self) {
         let Some((id, text, r)) = self.tip.clone() else { return };
         if self.now < self.tip_since + 420.0 || self.tip_cur != Some(id) {
             return;
         }
         let p = self.pal;
-        let w = self.width(T12, &text) + 20.0;
+        // Light text on a dark bubble looks thinner than it is, hence the heavier weight.
+        let w = self.width(T12S, &text) + 20.0;
         let h = 26.0;
         let mut x = r.cx() - w / 2.0;
         x = x.clamp(8.0, self.win.w - w - 8.0);
@@ -781,10 +791,10 @@ impl Ui {
         if y + h > self.win.h - 6.0 {
             y = r.y - h - 8.0;
         }
-        let tr = RectF::new(x, y, w, h);
+        let tr = self.on_pixels(RectF::new(x, y, w, h));
         self.sc.shadow(tr.offset(0.0, 2.0), 8.0, 8.0, p.shadow.alpha(0.35));
         self.sc.fill(tr, 8.0, p.tooltip_bg);
-        self.label(T12, &text, x + 10.0, tr.cy(), p.tooltip_fg);
+        self.label_center(T12S, &text, tr.cx(), tr.cy(), p.tooltip_fg);
     }
 }
 
